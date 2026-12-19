@@ -1,0 +1,44 @@
+# Datasets (16+ GB — baixar via dataset-text-ocr/download_dataset.ipynb)
+dataset-text-ocr/textocr_official_facebook/
+dataset-text-ocr/textocr_yolo_labels/
+*.zip
+*.tar
+*.tar.gz
+
+# Python e ambientes virtuais
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.venv/
+venv/
+env/
+.env
+
+# Jupyter
+.ipynb_checkpoints/
+
+# Logs de treinamento (TensorBoard)
+runs/
+events.out.tfevents.*
+
+# Checkpoints pesados e redundantes de treinamento
+*.pt
+*.pth
+*.ckpt
+*.h5
+*.keras
+test_predictions.jsonl
+
+# Manter apenas os pesos essenciais de inferência e exportação final
+!teste_inferencia_torch/weights/*.pt
+!tensorflow_ocr/TF_Yunet_OCR_v2_dgx/best_yunet_n_detector.weights.h5
+
+# Imagens muito grandes de inspeção de detecções (~15 MB cada)
+val_detections_threshold_*.png
+
+# Arquivos de sistema e editores
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

@@ -1,0 +1,1 @@
+epoch,train_loss,train_cer,train_accuracy,val_loss,val_cer,val_accuracy,lr
