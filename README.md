@@ -11,6 +11,8 @@ OCR-Wolosky/
 ├── AGENTS.md
 ├── README.md
 ├── .gitignore
+├── docs/
+│   └── OPTIMIZE_BATCH.md                   # guia de otimização (batch, steps, precisão)
 ├── dataset-text-ocr/
 │   ├── download_dataset.ipynb
 │   ├── textocr_official_facebook/          # ignorado no Git (baixar via notebook)
@@ -36,11 +38,17 @@ OCR-Wolosky/
 │       ├── best_yunet_n_detector_ocr_Yunet_v1_dgx.pt
 │       ├── ocr-wolosky-textocr-facebook-v1.pt
 │       └── ocr-wolosky-v2-best_ocr.pt
+├── teste_inferencia_tflite/                # TFLite — inferência ponta a ponta (Full INT8 / FP32)
+│   ├── teste_inferencia_tflite.py          # detector + reconhecedor + auditoria Full INT8
+│   └── weights/
+│       ├── yunet_n_detector_{int8,fp32}.tflite
+│       ├── ocr_recognizer_{int8,fp32}.tflite
+│       └── ocr_config.json
 └── tensorflow_ocr/                         # TensorFlow/Keras + exportação TFLite
     ├── TF_Yunet_OCR_v1/                    # teste local interrompido
     ├── TF_Yunet_OCR_v2_dgx/                # detector treinado + TFLite FP32/INT8
-    ├── TF_ocr_wolosky_textocr_facebook_v1/ # teste local interrompido
-    └── TF_ocr_wolosky_textocr_facebook_v2_dgx/ # pronto para treino/exportação na DGX
+    ├── TF_ocr_wolosky_textocr_facebook_v1/ # reconhecedor treinado (5 épocas, RTX 3090) + TFLite + checks/
+    └── TF_ocr_wolosky_textocr_facebook_v2_dgx/ # pronto para treino longo na DGX
 ```
 
 ## Datasets
@@ -140,10 +148,26 @@ O port em TensorFlow/Keras replica as arquiteturas YuNet-N e MobileNetV2 + CTC c
 
 O pós-processamento (decodificação das âncoras/grid e NMS) fica fora do grafo TFLite.
 
-### Reconhecedor MobileNetV2 + CTC (Em andamento)
+### Reconhecedor MobileNetV2 + CTC
 
-- [TF_ocr_wolosky_textocr_facebook_v1.ipynb](tensorflow_ocr/TF_ocr_wolosky_textocr_facebook_v1/TF_ocr_wolosky_textocr_facebook_v1.ipynb): teste local interrompido no início do treino.
-- [TF_ocr_wolosky_textocr_facebook_v2_dgx.ipynb](tensorflow_ocr/TF_ocr_wolosky_textocr_facebook_v2_dgx/TF_ocr_wolosky_textocr_facebook_v2_dgx.ipynb): implementação completa (treino OneCycle com AdamW separado para backbone e cabeça, avaliação CER/acerto exato e exportação TFLite FP32/INT8 com entrada NHWC `(1, 48, 1352, 3)` e saída `(1, 43, vocabulário)`), **aguardando execução na DGX**.
+- **[TF_ocr_wolosky_textocr_facebook_v1.ipynb](tensorflow_ocr/TF_ocr_wolosky_textocr_facebook_v1/TF_ocr_wolosky_textocr_facebook_v1.ipynb) (Concluído — teste otimizado local na RTX 3090):** 5 épocas (`BATCH_SIZE = 64`, `LR = 2e-3`, 55.830 steps, `mixed_bfloat16`, XLA autoclustering e pipeline agrupado por imagem em `uint8` + `AUTOTUNE`), 902 classes:
+
+| Modelo | Tamanho | Loss | CER ↓ | Acerto exato ↑ |
+|---|---:|---:|---:|---:|
+| Keras (`mixed_bfloat16`) | 11 MiB (`.weights.h5`) | 1,4505 | 35,24% | 45,52% |
+| [ocr_recognizer_fp32.tflite](tensorflow_ocr/TF_ocr_wolosky_textocr_facebook_v1/weights/ocr_recognizer_fp32.tflite) | 9,7 MiB | 5,9138 | 36,57% | 43,50% |
+| [ocr_recognizer_int8.tflite](tensorflow_ocr/TF_ocr_wolosky_textocr_facebook_v1/weights/ocr_recognizer_int8.tflite) | **2,9 MiB** (Full INT8) | 3,8881 | 40,32% | 39,36% |
+
+> **Diagnóstico de paridade ([check_tflite_parity.py](tensorflow_ocr/TF_ocr_wolosky_textocr_facebook_v1/checks/check_tflite_parity.py)):** `Keras FP32` e `TFLite FP32` apresentam paridade exata; a diferença entre o treino e o FP32 exportado veio da transição `mixed_bfloat16 → float32` nas 53 camadas de `BatchNorm` da MobileNetV2. Além disso, 5 épocas com `B=64` somam 8× menos steps que o PyTorch v1.
+
+- **[TF_ocr_wolosky_textocr_facebook_v2_dgx.ipynb](tensorflow_ocr/TF_ocr_wolosky_textocr_facebook_v2_dgx/TF_ocr_wolosky_textocr_facebook_v2_dgx.ipynb) (Pendente de execução na DGX):** destinado ao treino definitivo em **`float32` + TF32** (sem `mixed_bfloat16`), com mais épocas (15–20 épocas com `B=64` ou 10 épocas com `B=32`) e calibração INT8 ampliada.
+
+## Inferência em TFLite (`teste_inferencia_tflite/`)
+
+O script [teste_inferencia_tflite.py](teste_inferencia_tflite/teste_inferencia_tflite.py) executa o pipeline completo (**YuNet-N + MobileNetV2 CTC + ordenação por linhas**) usando os modelos em `teste_inferencia_tflite/weights/` com pós-processamento em **NumPy puro** (referência direta para port futuro em C/C++ para **ESP32-S3 / TFLite Micro**):
+
+- Por padrão roda em **Full INT8** (`--precision int8`), auditando automaticamente que há **zero tensores float** nos grafos (`yunet_n_detector_int8.tflite` = 165,9 KiB; `ocr_recognizer_int8.tflite` = 2,9 MiB).
+- Suporta `--precision fp32`, `--images <arquivo_ou_pasta>` e salva visualizações anotadas em `teste_inferencia_tflite/outputs/`.
 
 ## Execução
 
@@ -158,4 +182,10 @@ O pós-processamento (decodificação das âncoras/grid e NMS) fica fora do graf
 1. **Datasets (apenas para treinamento):** execute [dataset-text-ocr/download_dataset.ipynb](dataset-text-ocr/download_dataset.ipynb) ajustando o diretório de destino. Os datasets (~16 GB) não são versionados no Git.
 2. **Ajuste de caminhos:** antes de treinar, atualize `PATH` ou `DATASET_ROOT` no notebook escolhido para apontar para o caminho local/contêiner do dataset.
 3. **Inferência pronta (PyTorch):** os checkpoints essenciais estão em `teste_inferencia_torch/weights/`. Abra [teste_inferencia_torch/yunet_det_recog_mobilenet.ipynb](teste_inferencia_torch/yunet_det_recog_mobilenet.ipynb) a partir da pasta `teste_inferencia_torch/` e execute as células em ordem.
-4. **Artefatos no Git:** o `.gitignore` exclui datasets, logs do TensorBoard (`runs/`), `.ipynb_checkpoints/`, checkpoints redundantes de treinamento (`last_ocr.pt` etc.) e imagens pesadas `val_detections_threshold_*.png`, mantendo versionados apenas os pesos essenciais de inferência (`teste_inferencia_torch/weights/*.pt`), os pesos finais do detector TensorFlow (`best_yunet_n_detector.weights.h5`) e os modelos `.tflite`.
+4. **Inferência pronta (TFLite Full INT8 / FP32):**
+   ```bash
+   cd teste_inferencia_tflite
+   python teste_inferencia_tflite.py                  # Full INT8 (padrão)
+   python teste_inferencia_tflite.py --precision fp32 # Comparação FP32
+   ```
+5. **Artefatos no Git:** o `.gitignore` exclui datasets, logs do TensorBoard (`runs/`), `.ipynb_checkpoints/`, checkpoints redundantes de treinamento (`last_ocr.pt` etc.) e imagens pesadas `val_detections_threshold_*.png`, mantendo versionados apenas os pesos essenciais de inferência (`teste_inferencia_torch/weights/*.pt`), os pesos finais do detector TensorFlow (`best_yunet_n_detector.weights.h5`) e os modelos `.tflite`.

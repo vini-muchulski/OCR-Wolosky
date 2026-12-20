@@ -13,16 +13,18 @@ O projeto implementa um pipeline de **OCR em dois estágios** (treinados separad
 
 | Caminho | Stack | Papel | Status |
 |---|---|---|---|
+| `docs/OPTIMIZE_BATCH.md` | Docs | Guia de otimização de batch size, steps, precisão mista e pipeline de dados | Pronto |
 | `dataset-text-ocr/download_dataset.ipynb` | Python/Jupyter | Download do TextOCR oficial (~16 GB, ignorado no Git) | Pronto |
 | `ocr-wolosky-initial/ocr-wolosky-v{1,2,3}/` | PyTorch | Experimentos iniciais no dataset `MiXaiLL76/TextOCR_OCR` (`v2` é a melhor: 38,83% CER teste) | Concluído |
 | `ocr-wolosky-textocr-facebook/ocr-wolosky-textocr-facebook-v1/` | PyTorch | Reconhecedor principal no TextOCR oficial (27,12% CER val / 55,58% acerto exato, 902 classes) | Concluído |
 | `ocr_Yunet/ocr_Yunet_v0_local/` | PyTorch | Detector YuNet-N local com `faster_coco_eval` (`mAP@50 = 0,4473`, `mAP@50-95 = 0,1788`) | Concluído |
 | `ocr_Yunet/ocr_Yunet_v1_dgx/` | PyTorch | Detector YuNet-N na DGX (`mAP@50 = 0,4457`, usa `YuNet_n_detect_utils.py` anterior) | Concluído |
 | `teste_inferencia_torch/` | PyTorch | Inferência isolada e pipeline integrado (`yunet_det_recog_mobilenet.ipynb`) | Concluído |
+| `teste_inferencia_tflite/` | TFLite/NumPy | Pipeline integrado Full INT8/FP32 (`teste_inferencia_tflite.py`) + auditoria Full INT8 (ESP32-S3) | Concluído |
 | `tensorflow_ocr/TF_Yunet_OCR_v1/` | TensorFlow | Teste local do detector (interrompido) | Interrompido |
 | `tensorflow_ocr/TF_Yunet_OCR_v2_dgx/` | TensorFlow/TFLite | Detector na DGX (`mAP@50 = 0,4428`) + `yunet_n_detector_{fp32,int8}.tflite` validados | Concluído |
-| `tensorflow_ocr/TF_ocr_wolosky_textocr_facebook_v1/` | TensorFlow | Teste local do reconhecedor (interrompido) | Interrompido |
-| `tensorflow_ocr/TF_ocr_wolosky_textocr_facebook_v2_dgx/` | TensorFlow/TFLite | Notebook completo de treino + exportação TFLite FP32/INT8 na DGX | Pendente de execução |
+| `tensorflow_ocr/TF_ocr_wolosky_textocr_facebook_v1/` | TensorFlow/TFLite | Treino otimizado local (5 épocas, `B=64`, `mixed_bfloat16`, 35,24% CER val) + TFLite FP32/INT8 + `checks/check_tflite_parity.py` | Concluído |
+| `tensorflow_ocr/TF_ocr_wolosky_textocr_facebook_v2_dgx/` | TensorFlow/TFLite | Notebook de treino longo + exportação TFLite na DGX (migrar otimizações do `v1`, mas em `float32` + TF32) | Pendente de execução |
 
 ## Contratos de arquitetura e pré-processamento
 
@@ -59,9 +61,13 @@ O projeto implementa um pipeline de **OCR em dois estágios** (treinados separad
    - Mantenha versionados apenas os pesos essenciais de inferência (`teste_inferencia_torch/weights/*.pt`), o peso final do detector TF (`tensorflow_ocr/TF_Yunet_OCR_v2_dgx/best_yunet_n_detector.weights.h5`) e os modelos `.tflite`.
 5. **Tamanho de notebooks:** alguns notebooks de detecção possuem 14–17 MB por causa de gráficos PNG embutidos nas saídas. Evite gerar novas saídas de alta resolução desnecessárias ao editar notebooks existentes.
 6. **Dependência de avaliação mAP:** o cálculo de mAP na v0 (PyTorch) e em TensorFlow exige `faster-coco-eval` instalado (não faz fallback silencioso).
+7. **Imagens CMYK no TextOCR:** `dataset-text-ocr/textocr_official_facebook/train_images/` contém **44 JPEGs em modo CMYK** (além de 238 em escala de cinza `L`). Não usar `tf.io.decode_jpeg(..., channels=3)` diretamente sem fallback — use `PIL.Image.open(...).convert("RGB")` (o `make_loader` agrupado por imagem em `TF_ocr_wolosky_textocr_facebook_v1` já resolve isso decodificando cada JPEG 1× por época em ~10.700 recortes/s).
+8. **Divergência `mixed_bfloat16 → float32` na MobileNetV2 (Keras 3 / TF 2.18):** validado por `tensorflow_ocr/TF_ocr_wolosky_textocr_facebook_v1/checks/check_tflite_parity.py` — treinar a MobileNetV2 (53 camadas de `BatchNorm`) em `mixed_bfloat16` gera desvio forte nos logits ao exportar para `float32` / `TFLite FP32` (`Loss 1,45 → 5,91`), embora `Keras FP32` e `TFLite FP32` sejam idênticos entre si. Para modelos destinados a **TFLite FP32/INT8**, treine em **`float32` + TF32** (ou faça fine-tune/recalibração de `BatchNorm` em `float32` antes da exportação).
+9. **Keras 3 `dtype` e `tf.lite.Interpreter`:** no TF 2.18 / Keras 3, `KerasTensor.dtype` já é `str` (não usar `.dtype.name`); para carregar o interpretador TFLite via TensorFlow, use `import tensorflow as tf; tf.lite.Interpreter` (e não `__import__("tensorflow.lite")`).
 
 ## Próximos passos conhecidos do projeto
 
-- Executar o treino e exportação TFLite (FP32 e INT8) do reconhecedor em `tensorflow_ocr/TF_ocr_wolosky_textocr_facebook_v2_dgx/TF_ocr_wolosky_textocr_facebook_v2_dgx.ipynb`.
-- Criar o pipeline de inferência integrada em **TensorFlow / TFLite** (detector `yunet_n_detector_{fp32,int8}.tflite` + reconhecedor `ocr_recognizer_{fp32,int8}.tflite` + ordenação por linhas).
+- Migrar as otimizações de pipeline do `v1` para `tensorflow_ocr/TF_ocr_wolosky_textocr_facebook_v2_dgx/TF_ocr_wolosky_textocr_facebook_v2_dgx.ipynb` com **`float32` + TF32** (sem `mixed_bfloat16`), **15–20 épocas** (`B=64`) ou **10 épocas** (`B=32`), `CALIBRATION_SAMPLES = 1000` e `PATH` da DGX, e executar treino + exportação TFLite FP32/INT8.
+- Atualizar `teste_inferencia_tflite/weights/` com os novos `ocr_recognizer_{fp32,int8}.tflite` e `ocr_config.json` após o treino na DGX.
+- Avaliar otimizações específicas para embarque em **ESP32-S3** (ex.: detector `320 × 320`, reconhecedor com largura/vocabulário reduzidos e port do pós-processamento NumPy de `teste_inferencia_tflite/teste_inferencia_tflite.py` para C/C++ em TFLite Micro).
 - Manter `README.md` e `AGENTS.md` atualizados quando novos experimentos forem concluídos ou novos pesos forem promovidos para inferência.
