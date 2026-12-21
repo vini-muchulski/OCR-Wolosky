@@ -47,7 +47,8 @@ OCR-Wolosky/
 └── tensorflow_ocr/                         # TensorFlow/Keras + exportação TFLite
     ├── TF_Yunet_OCR_v1/                    # teste local interrompido
     ├── TF_Yunet_OCR_v2_dgx/                # detector treinado + TFLite FP32/INT8
-    ├── TF_ocr_wolosky_textocr_facebook_v1/ # reconhecedor treinado (5 épocas, RTX 3090) + TFLite + checks/
+    ├── TF_ocr_wolosky_textocr_facebook_v1/ # reconhecedor (épocas 1–5, BF16, RTX 3090) + checks/
+    ├── TF_ocr_wolosky_textocr_facebook_v1.1/ # continuação (épocas 6–10, FP32+TF32) + TFLite validado
     └── TF_ocr_wolosky_textocr_facebook_v2_dgx/ # pronto para treino longo na DGX
 ```
 
@@ -150,17 +151,19 @@ O pós-processamento (decodificação das âncoras/grid e NMS) fica fora do graf
 
 ### Reconhecedor MobileNetV2 + CTC
 
-- **[TF_ocr_wolosky_textocr_facebook_v1.ipynb](tensorflow_ocr/TF_ocr_wolosky_textocr_facebook_v1/TF_ocr_wolosky_textocr_facebook_v1.ipynb) (Concluído — teste otimizado local na RTX 3090):** 5 épocas (`BATCH_SIZE = 64`, `LR = 2e-3`, 55.830 steps, `mixed_bfloat16`, XLA autoclustering e pipeline agrupado por imagem em `uint8` + `AUTOTUNE`), 902 classes:
+- **[TF_ocr_wolosky_textocr_facebook_v1.ipynb](tensorflow_ocr/TF_ocr_wolosky_textocr_facebook_v1/TF_ocr_wolosky_textocr_facebook_v1.ipynb) (Épocas 1–5, RTX 3090):** `BATCH_SIZE = 64`, `LR = 2e-3`, `mixed_bfloat16`, XLA autoclustering e pipeline agrupado por imagem (`uint8` + `AUTOTUNE`), 902 classes. O diagnóstico em [check_tflite_parity.py](tensorflow_ocr/TF_ocr_wolosky_textocr_facebook_v1/checks/check_tflite_parity.py) mostrou que `Keras FP32` e `TFLite FP32` têm paridade exata, mas treinar em `mixed_bfloat16` causava desvio nas 53 camadas de `BatchNorm` ao exportar para `float32`.
+- **[TF_ocr_wolosky_textocr_facebook_v1.1.ipynb](tensorflow_ocr/TF_ocr_wolosky_textocr_facebook_v1.1/TF_ocr_wolosky_textocr_facebook_v1.1.ipynb) (Épocas 6–10, RTX 3090 — Concluído):** continuação a partir do checkpoint da `v1` por +5 épocas em **`float32` + TF32** (sem `mixed_bfloat16`), `BATCH_SIZE = 64`, `LR = 6e-4` (cabeça) / `6e-5` (backbone) e `CALIBRATION_SAMPLES = 1000`, alcançando **paridade perfeita** entre Keras e TFLite FP32:
 
-| Modelo | Tamanho | Loss | CER ↓ | Acerto exato ↑ |
+| Experimento / Modelo | Tamanho | Loss | CER ↓ | Acerto exato ↑ |
 |---|---:|---:|---:|---:|
-| Keras (`mixed_bfloat16`) | 11 MiB (`.weights.h5`) | 1,4505 | 35,24% | 45,52% |
-| [ocr_recognizer_fp32.tflite](tensorflow_ocr/TF_ocr_wolosky_textocr_facebook_v1/weights/ocr_recognizer_fp32.tflite) | 9,7 MiB | 5,9138 | 36,57% | 43,50% |
-| [ocr_recognizer_int8.tflite](tensorflow_ocr/TF_ocr_wolosky_textocr_facebook_v1/weights/ocr_recognizer_int8.tflite) | **2,9 MiB** (Full INT8) | 3,8881 | 40,32% | 39,36% |
+| `v1` Keras (`mixed_bfloat16`, 5 ép.) | 11 MiB (`.weights.h5`) | 1,4505 | 35,24% | 45,52% |
+| `v1` TFLite FP32 *(desvio BF16→FP32)* | 9,7 MiB | 5,9138 | 36,57% | 43,50% |
+| `v1` TFLite INT8 (Full INT8) | 2,9 MiB | 3,8881 | 40,32% | 39,36% |
+| **`v1.1` Keras (`float32 + TF32`, 10 ép.)** | 11 MiB (`.weights.h5`) | **1,3959** | **33,23%** | **47,89%** |
+| **[`v1.1` TFLite FP32](tensorflow_ocr/TF_ocr_wolosky_textocr_facebook_v1.1/weights/ocr_recognizer_fp32.tflite)** | 9,7 MiB | **1,3958** | **33,23%** | **47,90%** |
+| **[`v1.1` TFLite INT8](tensorflow_ocr/TF_ocr_wolosky_textocr_facebook_v1.1/weights/ocr_recognizer_int8.tflite)** | **2,9 MiB** (Full INT8) | **1,8396** | **39,39%** | **40,01%** |
 
-> **Diagnóstico de paridade ([check_tflite_parity.py](tensorflow_ocr/TF_ocr_wolosky_textocr_facebook_v1/checks/check_tflite_parity.py)):** `Keras FP32` e `TFLite FP32` apresentam paridade exata; a diferença entre o treino e o FP32 exportado veio da transição `mixed_bfloat16 → float32` nas 53 camadas de `BatchNorm` da MobileNetV2. Além disso, 5 épocas com `B=64` somam 8× menos steps que o PyTorch v1.
-
-- **[TF_ocr_wolosky_textocr_facebook_v2_dgx.ipynb](tensorflow_ocr/TF_ocr_wolosky_textocr_facebook_v2_dgx/TF_ocr_wolosky_textocr_facebook_v2_dgx.ipynb) (Pendente de execução na DGX):** destinado ao treino definitivo em **`float32` + TF32** (sem `mixed_bfloat16`), com mais épocas (15–20 épocas com `B=64` ou 10 épocas com `B=32`) e calibração INT8 ampliada.
+- **[TF_ocr_wolosky_textocr_facebook_v2_dgx.ipynb](tensorflow_ocr/TF_ocr_wolosky_textocr_facebook_v2_dgx/TF_ocr_wolosky_textocr_facebook_v2_dgx.ipynb) (Pendente de execução na DGX):** destinado ao treino longo em **`float32` + TF32** (15–20 épocas com `B=64` ou 10 épocas com `B=32`) e calibração INT8 ampliada.
 
 ## Inferência em TFLite (`teste_inferencia_tflite/`)
 
