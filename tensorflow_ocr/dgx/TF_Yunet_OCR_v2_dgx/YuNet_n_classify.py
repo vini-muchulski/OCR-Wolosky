@@ -1,6 +1,6 @@
 import tensorflow as tf
 
-from YuNet_n_detect import YuNetBackbone
+from tensorflow_ocr.dgx.TF_Yunet_OCR_v2_dgx.YuNet_n_detect import YuNetBackbone
 
 
 @tf.keras.utils.register_keras_serializable(package="YuNet")

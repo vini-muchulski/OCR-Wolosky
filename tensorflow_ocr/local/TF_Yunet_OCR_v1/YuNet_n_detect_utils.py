@@ -6,7 +6,7 @@ from pathlib import Path
 import numpy as np
 import tensorflow as tf
 
-from YuNet_n_detect import (
+from tensorflow_ocr.local.TF_Yunet_OCR_v1.YuNet_n_detect import (
     decode_yunet_boxes,
     flatten_yunet_outputs,
     make_grid_priors,
