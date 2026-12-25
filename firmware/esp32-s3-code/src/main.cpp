@@ -11,6 +11,7 @@
 #include "esp_http_server.h"
 #include "esp_littlefs.h"
 #include "esp_netif.h"
+#include "esp_nn_multicore.h"
 #include "esp_timer.h"
 #include "esp_wifi.h"
 #include "freertos/FreeRTOS.h"
@@ -41,14 +42,13 @@ constexpr int kDetPreNmsTopK = 1000;
 constexpr int kDetMaxDetections = 256;
 constexpr float kDetConfThreshold = 0.25f;
 constexpr float kDetNmsThreshold = 0.45f;
-constexpr size_t kDetArenaSize = 4 * 1024 * 1024;
+constexpr size_t kSharedArenaSize = 3424 * 1024;
 
 constexpr int kRecInputHeight = 48;
 constexpr int kRecInputWidth = 1352;
 constexpr int kRecInputChannels = 3;
 constexpr size_t kRecInputBytes = kRecInputHeight * kRecInputWidth * kRecInputChannels;
 constexpr int kRecTimeSteps = 43;
-constexpr size_t kRecArenaSize = 2816 * 1024;
 constexpr size_t kMaxWordBytes = 192;
 
 struct Detection
@@ -71,6 +71,12 @@ struct DetectorTensors
 struct AppContext
 {
   uint8_t *image_buffer;
+  uint8_t *shared_arena;
+  uint8_t *model_buffer;
+  size_t model_buffer_capacity;
+  Detection *candidates;
+  int *order;
+  uint8_t *suppressed;
   Detection *detections;
   char *word_texts;
   char *vocab_blob;
@@ -158,6 +164,66 @@ static void *allocate_arena(size_t size)
     ptr = heap_caps_aligned_alloc(16, size, MALLOC_CAP_8BIT);
   }
   return ptr;
+}
+
+static bool get_file_size(const char *path, size_t *out_size)
+{
+  FILE *f = fopen(path, "rb");
+  if (!f)
+  {
+    printf("ERRO: Falha ao abrir %s\n", path);
+    return false;
+  }
+  if (fseek(f, 0, SEEK_END) != 0)
+  {
+    fclose(f);
+    return false;
+  }
+  long sz = ftell(f);
+  fclose(f);
+  if (sz <= 0)
+  {
+    printf("ERRO: Arquivo vazio ou inválido: %s\n", path);
+    return false;
+  }
+  *out_size = static_cast<size_t>(sz);
+  return true;
+}
+
+static bool read_file_into_buffer(const char *path, uint8_t *dst, size_t capacity, size_t *out_size)
+{
+  FILE *f = fopen(path, "rb");
+  if (!f)
+  {
+    printf("ERRO: Falha ao abrir %s\n", path);
+    return false;
+  }
+  if (fseek(f, 0, SEEK_END) != 0)
+  {
+    fclose(f);
+    return false;
+  }
+  long sz = ftell(f);
+  if (sz <= 0 || static_cast<size_t>(sz) > capacity || fseek(f, 0, SEEK_SET) != 0)
+  {
+    fclose(f);
+    printf("ERRO: Tamanho inválido para %s (%ld/%u)\n",
+           path, sz, static_cast<unsigned>(capacity));
+    return false;
+  }
+  size_t rd = fread(dst, 1, static_cast<size_t>(sz), f);
+  fclose(f);
+  if (rd != static_cast<size_t>(sz))
+  {
+    printf("ERRO: Leitura incompleta de %s (%u/%ld)\n",
+           path, static_cast<unsigned>(rd), sz);
+    return false;
+  }
+  if (out_size)
+  {
+    *out_size = static_cast<size_t>(sz);
+  }
+  return true;
 }
 
 static uint8_t *load_file_to_psram(const char *path, size_t *out_size, bool null_terminate = false)
@@ -516,107 +582,89 @@ static void build_recognizer_lut(float scale, int32_t zero_point)
 static bool probe_detector_model()
 {
   size_t model_bytes = 0;
-  uint8_t *model_buf = load_file_to_psram(kDetModelPath, &model_bytes);
-  if (!model_buf)
+  if (!read_file_into_buffer(kDetModelPath, app_ctx.model_buffer,
+                             app_ctx.model_buffer_capacity, &model_bytes))
   {
     return false;
   }
-  uint8_t *arena = static_cast<uint8_t *>(allocate_arena(kDetArenaSize));
-  if (!arena)
+
+  const tflite::Model *model = tflite::GetModel(app_ctx.model_buffer);
+  if (!model || model->version() != TFLITE_SCHEMA_VERSION)
   {
-    free(model_buf);
-    printf("ERRO: Falha ao alocar arena do detector (%u bytes)\n",
-           static_cast<unsigned>(kDetArenaSize));
+    printf("ERRO: FlatBuffer do detector inválido\n");
     return false;
   }
 
-  bool ok = false;
-  const tflite::Model *model = tflite::GetModel(model_buf);
-  if (model && model->version() == TFLITE_SCHEMA_VERSION)
+  tflite::MicroInterpreter interpreter(model, op_resolver, app_ctx.shared_arena, kSharedArenaSize);
+  interpreter.SetModelBuffer(app_ctx.model_buffer, model_bytes);
+  if (interpreter.AllocateTensors() != kTfLiteOk)
   {
-    tflite::MicroInterpreter interpreter(model, op_resolver, arena, kDetArenaSize);
-    interpreter.SetModelBuffer(model_buf, model_bytes);
-    if (interpreter.AllocateTensors() == kTfLiteOk)
-    {
-      DetectorTensors tensors{};
-      if (validate_detector_tensors(interpreter, tensors))
-      {
-        app_ctx.det_model_bytes = model_bytes;
-        app_ctx.det_arena_used = interpreter.arena_used_bytes();
-        app_ctx.det_input_scale = tensors.input->params.scale;
-        app_ctx.det_input_zero_point = tensors.input->params.zero_point;
-        printf("Detector validado | modelo=%u B | arena=%u/%u B\n",
-               static_cast<unsigned>(model_bytes),
-               static_cast<unsigned>(app_ctx.det_arena_used),
-               static_cast<unsigned>(kDetArenaSize));
-        ok = true;
-      }
-    }
-    else
-    {
-      printf("ERRO: AllocateTensors do detector falhou (arena=%u B)\n",
-             static_cast<unsigned>(kDetArenaSize));
-    }
+    printf("ERRO: AllocateTensors do detector falhou (arena=%u B)\n",
+           static_cast<unsigned>(kSharedArenaSize));
+    return false;
   }
 
-  free(arena);
-  free(model_buf);
-  return ok;
+  DetectorTensors tensors{};
+  if (!validate_detector_tensors(interpreter, tensors))
+  {
+    return false;
+  }
+
+  app_ctx.det_model_bytes = model_bytes;
+  app_ctx.det_arena_used = interpreter.arena_used_bytes();
+  app_ctx.det_input_scale = tensors.input->params.scale;
+  app_ctx.det_input_zero_point = tensors.input->params.zero_point;
+  printf("Detector validado | modelo=%u B | arena=%u/%u B\n",
+         static_cast<unsigned>(model_bytes),
+         static_cast<unsigned>(app_ctx.det_arena_used),
+         static_cast<unsigned>(kSharedArenaSize));
+  return true;
 }
 
 static bool probe_recognizer_model()
 {
   size_t model_bytes = 0;
-  uint8_t *model_buf = load_file_to_psram(kRecModelPath, &model_bytes);
-  if (!model_buf)
+  if (!read_file_into_buffer(kRecModelPath, app_ctx.model_buffer,
+                             app_ctx.model_buffer_capacity, &model_bytes))
   {
     return false;
   }
-  uint8_t *arena = static_cast<uint8_t *>(allocate_arena(kRecArenaSize));
-  if (!arena)
+
+  const tflite::Model *model = tflite::GetModel(app_ctx.model_buffer);
+  if (!model || model->version() != TFLITE_SCHEMA_VERSION)
   {
-    free(model_buf);
-    printf("ERRO: Falha ao alocar arena do reconhecedor (%u bytes)\n",
-           static_cast<unsigned>(kRecArenaSize));
+    printf("ERRO: FlatBuffer do reconhecedor inválido\n");
     return false;
   }
 
-  bool ok = false;
-  const tflite::Model *model = tflite::GetModel(model_buf);
-  if (model && model->version() == TFLITE_SCHEMA_VERSION)
+  tflite::MicroInterpreter interpreter(model, op_resolver, app_ctx.shared_arena, kSharedArenaSize);
+  interpreter.SetModelBuffer(app_ctx.model_buffer, model_bytes);
+  if (interpreter.AllocateTensors() != kTfLiteOk)
   {
-    tflite::MicroInterpreter interpreter(model, op_resolver, arena, kRecArenaSize);
-    interpreter.SetModelBuffer(model_buf, model_bytes);
-    if (interpreter.AllocateTensors() == kTfLiteOk)
-    {
-      TfLiteTensor *in = nullptr;
-      TfLiteTensor *out = nullptr;
-      if (validate_recognizer_tensors(interpreter, &in, &out))
-      {
-        app_ctx.rec_model_bytes = model_bytes;
-        app_ctx.rec_arena_used = interpreter.arena_used_bytes();
-        app_ctx.rec_input_scale = in->params.scale;
-        app_ctx.rec_input_zero_point = in->params.zero_point;
-        build_recognizer_lut(in->params.scale, in->params.zero_point);
-        printf("Reconhecedor validado | modelo=%u B | arena=%u/%u B | scale=%.9f zp=%ld\n",
-               static_cast<unsigned>(model_bytes),
-               static_cast<unsigned>(app_ctx.rec_arena_used),
-               static_cast<unsigned>(kRecArenaSize),
-               app_ctx.rec_input_scale,
-               static_cast<long>(app_ctx.rec_input_zero_point));
-        ok = true;
-      }
-    }
-    else
-    {
-      printf("ERRO: AllocateTensors do reconhecedor falhou (arena=%u B)\n",
-             static_cast<unsigned>(kRecArenaSize));
-    }
+    printf("ERRO: AllocateTensors do reconhecedor falhou (arena=%u B)\n",
+           static_cast<unsigned>(kSharedArenaSize));
+    return false;
   }
 
-  free(arena);
-  free(model_buf);
-  return ok;
+  TfLiteTensor *in = nullptr;
+  TfLiteTensor *out = nullptr;
+  if (!validate_recognizer_tensors(interpreter, &in, &out))
+  {
+    return false;
+  }
+
+  app_ctx.rec_model_bytes = model_bytes;
+  app_ctx.rec_arena_used = interpreter.arena_used_bytes();
+  app_ctx.rec_input_scale = in->params.scale;
+  app_ctx.rec_input_zero_point = in->params.zero_point;
+  build_recognizer_lut(in->params.scale, in->params.zero_point);
+  printf("Reconhecedor validado | modelo=%u B | arena=%u/%u B | scale=%.9f zp=%ld\n",
+         static_cast<unsigned>(model_bytes),
+         static_cast<unsigned>(app_ctx.rec_arena_used),
+         static_cast<unsigned>(kSharedArenaSize),
+         app_ctx.rec_input_scale,
+         static_cast<long>(app_ctx.rec_input_zero_point));
+  return true;
 }
 
 static bool initialize_app()
@@ -632,12 +680,29 @@ static bool initialize_app()
     return false;
   }
 
+  size_t det_bytes = 0;
+  size_t rec_bytes = 0;
+  if (!get_file_size(kDetModelPath, &det_bytes) ||
+      !get_file_size(kRecModelPath, &rec_bytes))
+  {
+    return false;
+  }
+
+  app_ctx.model_buffer_capacity = std::max(det_bytes, rec_bytes);
   app_ctx.image_buffer = static_cast<uint8_t *>(allocate_psram(kDetImageSize));
+  app_ctx.shared_arena = static_cast<uint8_t *>(allocate_arena(kSharedArenaSize));
+  app_ctx.model_buffer = static_cast<uint8_t *>(allocate_psram(app_ctx.model_buffer_capacity));
+  app_ctx.candidates = static_cast<Detection *>(
+      allocate_psram(kDetNumCandidates * sizeof(Detection)));
+  app_ctx.order = static_cast<int *>(allocate_psram(kDetNumCandidates * sizeof(int)));
+  app_ctx.suppressed = static_cast<uint8_t *>(allocate_psram(kDetNumCandidates));
   app_ctx.detections = static_cast<Detection *>(
       allocate_psram(kDetMaxDetections * sizeof(Detection)));
   app_ctx.word_texts = static_cast<char *>(
       allocate_psram(kDetMaxDetections * kMaxWordBytes));
-  if (!app_ctx.image_buffer || !app_ctx.detections || !app_ctx.word_texts)
+  if (!app_ctx.image_buffer || !app_ctx.shared_arena || !app_ctx.model_buffer ||
+      !app_ctx.candidates || !app_ctx.order || !app_ctx.suppressed ||
+      !app_ctx.detections || !app_ctx.word_texts)
   {
     printf("ERRO: Falha ao alocar buffers permanentes em PSRAM\n");
     return false;
@@ -681,17 +746,9 @@ static float box_iou(const Detection &a, const Detection &b)
 
 static bool postprocess_detections(const DetectorTensors &tensors, size_t *out_count)
 {
-  Detection *candidates = static_cast<Detection *>(
-      allocate_psram(kDetNumCandidates * sizeof(Detection)));
-  int *order = static_cast<int *>(allocate_psram(kDetNumCandidates * sizeof(int)));
-  uint8_t *suppressed = static_cast<uint8_t *>(allocate_psram(kDetNumCandidates));
-  if (!candidates || !order || !suppressed)
-  {
-    free(suppressed);
-    free(order);
-    free(candidates);
-    return false;
-  }
+  Detection *candidates = app_ctx.candidates;
+  int *order = app_ctx.order;
+  uint8_t *suppressed = app_ctx.suppressed;
 
   int count = 0;
   for (int level = 0; level < 3; ++level)
@@ -758,9 +815,6 @@ static bool postprocess_detections(const DetectorTensors &tensors, size_t *out_c
     }
   }
 
-  free(suppressed);
-  free(order);
-  free(candidates);
   *out_count = kept;
   return true;
 }
@@ -877,85 +931,62 @@ static bool run_detector_stage(const uint8_t *image_rgb, InferenceResult &result
 {
   const int64_t t_load = esp_timer_get_time();
   size_t model_bytes = 0;
-  uint8_t *model_buf = load_file_to_psram(kDetModelPath, &model_bytes);
-  if (!model_buf)
+  if (!read_file_into_buffer(kDetModelPath, app_ctx.model_buffer,
+                             app_ctx.model_buffer_capacity, &model_bytes))
   {
     set_error(result, "Falha ao carregar detector");
     return false;
   }
-  uint8_t *arena = static_cast<uint8_t *>(allocate_arena(kDetArenaSize));
-  if (!arena)
-  {
-    free(model_buf);
-    set_error(result, "Falha ao alocar arena do detector");
-    return false;
-  }
   result.det_load_us = esp_timer_get_time() - t_load;
 
-  bool ok = false;
+  const tflite::Model *model = tflite::GetModel(app_ctx.model_buffer);
+  if (!model || model->version() != TFLITE_SCHEMA_VERSION)
   {
-    const tflite::Model *model = tflite::GetModel(model_buf);
-    if (!model || model->version() != TFLITE_SCHEMA_VERSION)
-    {
-      set_error(result, "FlatBuffer do detector inválido");
-    }
-    else
-    {
-      tflite::MicroInterpreter interpreter(model, op_resolver, arena, kDetArenaSize);
-      interpreter.SetModelBuffer(model_buf, model_bytes);
-      DetectorTensors tensors{};
-      if (interpreter.AllocateTensors() != kTfLiteOk ||
-          !validate_detector_tensors(interpreter, tensors))
-      {
-        set_error(result, "Falha ao preparar detector");
-      }
-      else
-      {
-        result.det_arena_used = interpreter.arena_used_bytes();
-
-        const int64_t t_copy = esp_timer_get_time();
-        for (size_t i = 0; i < kDetImageSize; ++i)
-        {
-          tensors.input->data.int8[i] = static_cast<int8_t>(static_cast<int>(image_rgb[i]) - 128);
-        }
-        result.input_hash = fnv1a_32(tensors.input->data.raw, tensors.input->bytes);
-        result.input_copy_us = esp_timer_get_time() - t_copy;
-
-        const int64_t t_inf = esp_timer_get_time();
-        const TfLiteStatus status = interpreter.Invoke();
-        result.det_inference_us = esp_timer_get_time() - t_inf;
-
-        if (status != kTfLiteOk)
-        {
-          set_error(result, "Falha na inferência do detector");
-        }
-        else
-        {
-          const int64_t t_post = esp_timer_get_time();
-          result.cls_hash = result.bbox_hash = result.obj_hash = 2166136261u;
-          for (int level = 0; level < 3; ++level)
-          {
-            result.cls_hash = fnv1a_32(tensors.cls[level]->data.raw, tensors.cls[level]->bytes, result.cls_hash);
-            result.bbox_hash = fnv1a_32(tensors.bbox[level]->data.raw, tensors.bbox[level]->bytes, result.bbox_hash);
-            result.obj_hash = fnv1a_32(tensors.obj[level]->data.raw, tensors.obj[level]->bytes, result.obj_hash);
-          }
-          if (!postprocess_detections(tensors, &result.detections_count))
-          {
-            set_error(result, "Falha de memória no pós-processamento");
-          }
-          else
-          {
-            ok = true;
-          }
-          result.det_postprocess_us = esp_timer_get_time() - t_post;
-        }
-      }
-    }
+    set_error(result, "FlatBuffer do detector inválido");
+    return false;
   }
 
-  free(arena);
-  free(model_buf);
-  return ok;
+  tflite::MicroInterpreter interpreter(model, op_resolver, app_ctx.shared_arena, kSharedArenaSize);
+  interpreter.SetModelBuffer(app_ctx.model_buffer, model_bytes);
+  DetectorTensors tensors{};
+  if (interpreter.AllocateTensors() != kTfLiteOk ||
+      !validate_detector_tensors(interpreter, tensors))
+  {
+    set_error(result, "Falha ao preparar detector");
+    return false;
+  }
+
+  result.det_arena_used = interpreter.arena_used_bytes();
+
+  const int64_t t_copy = esp_timer_get_time();
+  for (size_t i = 0; i < kDetImageSize; ++i)
+  {
+    tensors.input->data.int8[i] = static_cast<int8_t>(static_cast<int>(image_rgb[i]) - 128);
+  }
+  result.input_hash = fnv1a_32(tensors.input->data.raw, tensors.input->bytes);
+  result.input_copy_us = esp_timer_get_time() - t_copy;
+
+  const int64_t t_inf = esp_timer_get_time();
+  const TfLiteStatus status = interpreter.Invoke();
+  result.det_inference_us = esp_timer_get_time() - t_inf;
+
+  if (status != kTfLiteOk)
+  {
+    set_error(result, "Falha na inferência do detector");
+    return false;
+  }
+
+  const int64_t t_post = esp_timer_get_time();
+  result.cls_hash = result.bbox_hash = result.obj_hash = 2166136261u;
+  for (int level = 0; level < 3; ++level)
+  {
+    result.cls_hash = fnv1a_32(tensors.cls[level]->data.raw, tensors.cls[level]->bytes, result.cls_hash);
+    result.bbox_hash = fnv1a_32(tensors.bbox[level]->data.raw, tensors.bbox[level]->bytes, result.bbox_hash);
+    result.obj_hash = fnv1a_32(tensors.obj[level]->data.raw, tensors.obj[level]->bytes, result.obj_hash);
+  }
+  postprocess_detections(tensors, &result.detections_count);
+  result.det_postprocess_us = esp_timer_get_time() - t_post;
+  return true;
 }
 
 static bool run_recognizer_stage(const uint8_t *image_rgb, InferenceResult &result)
@@ -967,64 +998,48 @@ static bool run_recognizer_stage(const uint8_t *image_rgb, InferenceResult &resu
 
   const int64_t t_load = esp_timer_get_time();
   size_t model_bytes = 0;
-  uint8_t *model_buf = load_file_to_psram(kRecModelPath, &model_bytes);
-  if (!model_buf)
+  if (!read_file_into_buffer(kRecModelPath, app_ctx.model_buffer,
+                             app_ctx.model_buffer_capacity, &model_bytes))
   {
     set_error(result, "Falha ao carregar reconhecedor");
     return false;
   }
-  uint8_t *arena = static_cast<uint8_t *>(allocate_arena(kRecArenaSize));
-  if (!arena)
-  {
-    free(model_buf);
-    set_error(result, "Falha ao alocar arena do reconhecedor");
-    return false;
-  }
   result.rec_load_us = esp_timer_get_time() - t_load;
 
-  bool ok = false;
+  const tflite::Model *model = tflite::GetModel(app_ctx.model_buffer);
+  if (!model || model->version() != TFLITE_SCHEMA_VERSION)
   {
-    const tflite::Model *model = tflite::GetModel(model_buf);
-    if (!model || model->version() != TFLITE_SCHEMA_VERSION)
-    {
-      set_error(result, "FlatBuffer do reconhecedor inválido");
-    }
-    else
-    {
-      tflite::MicroInterpreter interpreter(model, op_resolver, arena, kRecArenaSize);
-      interpreter.SetModelBuffer(model_buf, model_bytes);
-      TfLiteTensor *in = nullptr;
-      TfLiteTensor *out = nullptr;
-      if (interpreter.AllocateTensors() != kTfLiteOk ||
-          !validate_recognizer_tensors(interpreter, &in, &out))
-      {
-        set_error(result, "Falha ao preparar reconhecedor");
-      }
-      else
-      {
-        result.rec_arena_used = interpreter.arena_used_bytes();
-        const int64_t t_rec = esp_timer_get_time();
-        ok = true;
-        for (size_t i = 0; i < result.detections_count; ++i)
-        {
-          char *word_dst = app_ctx.word_texts + i * kMaxWordBytes;
-          prepare_word_input(image_rgb, app_ctx.detections[i], in->data.int8);
-          if (interpreter.Invoke() != kTfLiteOk)
-          {
-            set_error(result, "Falha na inferência do reconhecedor");
-            ok = false;
-            break;
-          }
-          decode_ctc_greedy(out->data.int8, word_dst, kMaxWordBytes);
-        }
-        result.rec_inference_us = esp_timer_get_time() - t_rec;
-      }
-    }
+    set_error(result, "FlatBuffer do reconhecedor inválido");
+    return false;
   }
 
-  free(arena);
-  free(model_buf);
-  return ok;
+  tflite::MicroInterpreter interpreter(model, op_resolver, app_ctx.shared_arena, kSharedArenaSize);
+  interpreter.SetModelBuffer(app_ctx.model_buffer, model_bytes);
+  TfLiteTensor *in = nullptr;
+  TfLiteTensor *out = nullptr;
+  if (interpreter.AllocateTensors() != kTfLiteOk ||
+      !validate_recognizer_tensors(interpreter, &in, &out))
+  {
+    set_error(result, "Falha ao preparar reconhecedor");
+    return false;
+  }
+
+  result.rec_arena_used = interpreter.arena_used_bytes();
+  const int64_t t_rec = esp_timer_get_time();
+  for (size_t i = 0; i < result.detections_count; ++i)
+  {
+    char *word_dst = app_ctx.word_texts + i * kMaxWordBytes;
+    prepare_word_input(image_rgb, app_ctx.detections[i], in->data.int8);
+    if (interpreter.Invoke() != kTfLiteOk)
+    {
+      set_error(result, "Falha na inferência do reconhecedor");
+      result.rec_inference_us = esp_timer_get_time() - t_rec;
+      return false;
+    }
+    decode_ctc_greedy(out->data.int8, word_dst, kMaxWordBytes);
+  }
+  result.rec_inference_us = esp_timer_get_time() - t_rec;
+  return true;
 }
 
 static InferenceResult run_ocr_pipeline(const uint8_t *image_rgb)
@@ -1109,6 +1124,7 @@ static void build_status_json(char *buf, size_t len)
            "\"detector_arena_used\":%u,\"detector_arena_capacity\":%u,"
            "\"recognizer_arena_used\":%u,\"recognizer_arena_capacity\":%u,"
            "\"detector_model_bytes\":%u,\"recognizer_model_bytes\":%u,"
+           "\"dual_core\":%s,"
            "\"heap_free\":%u,\"psram_free\":%u}",
            app_ctx.initialized ? "true" : "false",
            app_ctx.initialized ? "true" : "false",
@@ -1121,11 +1137,12 @@ static void build_status_json(char *buf, size_t len)
            kRecInputHeight, kRecInputWidth, kRecInputChannels,
            app_ctx.vocab_size,
            static_cast<unsigned>(app_ctx.det_arena_used),
-           static_cast<unsigned>(kDetArenaSize),
+           static_cast<unsigned>(kSharedArenaSize),
            static_cast<unsigned>(app_ctx.rec_arena_used),
-           static_cast<unsigned>(kRecArenaSize),
+           static_cast<unsigned>(kSharedArenaSize),
            static_cast<unsigned>(app_ctx.det_model_bytes),
            static_cast<unsigned>(app_ctx.rec_model_bytes),
+           esp_nn_dual_core_active() ? "true" : "false",
            static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_8BIT)),
            static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_SPIRAM)));
 }
@@ -1266,9 +1283,9 @@ static esp_err_t predict_bin_handler(httpd_req_t *req)
            static_cast<long long>(res.rec_inference_us),
            static_cast<long long>(res.total_processing_us),
            static_cast<unsigned>(res.det_arena_used),
-           static_cast<unsigned>(kDetArenaSize),
+           static_cast<unsigned>(kSharedArenaSize),
            static_cast<unsigned>(res.rec_arena_used),
-           static_cast<unsigned>(kRecArenaSize),
+           static_cast<unsigned>(kSharedArenaSize),
            static_cast<unsigned>(app_ctx.det_model_bytes),
            static_cast<unsigned>(app_ctx.rec_model_bytes),
            static_cast<unsigned>(res.internal_after),
@@ -1313,6 +1330,7 @@ static void start_server()
   cfg.max_resp_headers = 32;
   cfg.recv_wait_timeout = 30;
   cfg.send_wait_timeout = 30;
+  cfg.core_id = 0;
 
   httpd_handle_t server = NULL;
   if (httpd_start(&server, &cfg) != ESP_OK)
@@ -1380,6 +1398,8 @@ extern "C" void app_main()
   s_wifi_event_group = xEventGroupCreate();
 
   printf("\n=== %s TensorFlow Lite WiFi API (ESP-IDF) ===\n", kAppName);
+  esp_nn_dual_core_enable();
+  printf("ESP-NN dual-core: %s\n", esp_nn_dual_core_active() ? "ativo" : "inativo");
   print_mem_telemetry();
 
   init_littlefs();

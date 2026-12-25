@@ -44,11 +44,16 @@ OCR-Wolosky/
 │       ├── yunet_n_detector_{int8,fp32}.tflite
 │       ├── ocr_recognizer_{int8,fp32}.tflite
 │       └── ocr_config.json
+├── firmware/                               # ESP32-S3 (ESP-IDF / PlatformIO + TFLM v1.4.4 + ESP-NN)
+│   ├── components/                         # submódulos (tflite-lib, esp-nn, esp_littlefs) + patches + apply_patches.sh
+│   ├── docs/                               # quickstart, model card, HTTP API, provenance, porting guide
+│   └── esp32-s3-code/                      # firmware OCR ponta a ponta Full INT8 + cliente HTTP Python
 └── tensorflow_ocr/                         # TensorFlow/Keras + exportação TFLite
     ├── TF_Yunet_OCR_v1/                    # teste local interrompido
     ├── TF_Yunet_OCR_v2_dgx/                # detector treinado + TFLite FP32/INT8
     ├── TF_ocr_wolosky_textocr_facebook_v1/ # reconhecedor (épocas 1–5, BF16, RTX 3090) + checks/
     ├── TF_ocr_wolosky_textocr_facebook_v1.1/ # continuação (épocas 6–10, FP32+TF32) + TFLite validado
+    ├── TF_ocr_wolosky_textocr_facebook_v1.2/ # continuação (épocas 11–15, FP32+TF32, 32,78% CER)
     └── TF_ocr_wolosky_textocr_facebook_v2_dgx/ # pronto para treino longo na DGX
 ```
 
@@ -162,8 +167,17 @@ O pós-processamento (decodificação das âncoras/grid e NMS) fica fora do graf
 | **`v1.1` Keras (`float32 + TF32`, 10 ép.)** | 11 MiB (`.weights.h5`) | **1,3959** | **33,23%** | **47,89%** |
 | **[`v1.1` TFLite FP32](tensorflow_ocr/TF_ocr_wolosky_textocr_facebook_v1.1/weights/ocr_recognizer_fp32.tflite)** | 9,7 MiB | **1,3958** | **33,23%** | **47,90%** |
 | **[`v1.1` TFLite INT8](tensorflow_ocr/TF_ocr_wolosky_textocr_facebook_v1.1/weights/ocr_recognizer_int8.tflite)** | **2,9 MiB** (Full INT8) | **1,8396** | **39,39%** | **40,01%** |
+| **[`v1.2` Keras (`float32 + TF32`, 15 ép.)](tensorflow_ocr/TF_ocr_wolosky_textocr_facebook_v1.2/TF_ocr_wolosky_textocr_facebook_v1.2.ipynb)** | — | **1,4039** | **32,78%** | **48,43%** |
 
 - **[TF_ocr_wolosky_textocr_facebook_v2_dgx.ipynb](tensorflow_ocr/TF_ocr_wolosky_textocr_facebook_v2_dgx/TF_ocr_wolosky_textocr_facebook_v2_dgx.ipynb) (Pendente de execução na DGX):** destinado ao treino longo em **`float32` + TF32** (15–20 épocas com `B=64` ou 10 épocas com `B=32`) e calibração INT8 ampliada.
+
+## Firmware ESP32-S3 (`firmware/`)
+
+O projeto em [firmware/esp32-s3-code/](firmware/esp32-s3-code/README.md) executa o pipeline OCR completo **Full INT8** no **ESP32-S3 N16R8** (16 MB Flash, 8 MB PSRAM) com **TFLite Micro `v1.4.4`** e **ESP-NN dual-core**, carregando `yunet_n_detector_int8.tflite`, `ocr_recognizer_int8.tflite` e `ocr_config.json` do LittleFS de forma sequencial em PSRAM.
+
+- Dependências gerenciadas como submódulos Git em `firmware/components/` (`tflite-lib`, `esp-nn`, `esp_littlefs`) + `./firmware/components/apply_patches.sh`.
+- Validado em hardware (`email.jpeg`, 16 palavras): detector `2,66 s` (`arena 3,18 MiB`), reconhecedor `44,55 s` (`2,78 s/palavra`, `arena 2,20 MiB`), total `48,53 s` com dual-core e 0 B de vazamento em PSRAM.
+- Documentação detalhada em [firmware/docs/README.md](firmware/docs/README.md).
 
 ## Inferência em TFLite (`teste_inferencia_tflite/`)
 

@@ -25,7 +25,9 @@ O projeto implementa um pipeline de **OCR em dois estágios** (treinados separad
 | `tensorflow_ocr/TF_Yunet_OCR_v2_dgx/` | TensorFlow/TFLite | Detector na DGX (`mAP@50 = 0,4428`) + `yunet_n_detector_{fp32,int8}.tflite` validados | Concluído |
 | `tensorflow_ocr/TF_ocr_wolosky_textocr_facebook_v1/` | TensorFlow/TFLite | Treino otimizado local (épocas 1–5, `B=64`, `mixed_bfloat16`, 35,24% CER val) + `checks/check_tflite_parity.py` | Concluído |
 | `tensorflow_ocr/TF_ocr_wolosky_textocr_facebook_v1.1/` | TensorFlow/TFLite | Continuação (+5 épocas, total 10, `float32 + TF32`, `LR=6e-4`): Keras/TFLite FP32 idênticos (`33,23% CER` / `47,90% acc`), INT8 `39,39% CER` | Concluído |
+| `tensorflow_ocr/TF_ocr_wolosky_textocr_facebook_v1.2/` | TensorFlow/TFLite | Continuação (épocas 11–15, `float32 + TF32`): `32,78% CER` / `48,43% acc` + TFLite FP32/INT8 | Concluído |
 | `tensorflow_ocr/TF_ocr_wolosky_textocr_facebook_v2_dgx/` | TensorFlow/TFLite | Notebook de treino longo + exportação TFLite na DGX (migrar otimizações da `v1.1` em `float32` + TF32) | Pendente de execução |
+| `firmware/` | ESP-IDF / C++ / TFLM | Firmware ESP32-S3 N16R8 Full INT8 (YuNet-N `640×640` + MobileNetV2 CTC `48×1352`, TFLM `v1.4.4`, ESP-NN dual-core, submódulos + `apply_patches.sh`) | Validado em hardware |
 
 ## Contratos de arquitetura e pré-processamento
 
@@ -70,5 +72,5 @@ O projeto implementa um pipeline de **OCR em dois estágios** (treinados separad
 
 - Promover os novos `ocr_recognizer_{fp32,int8}.tflite` e `ocr_config.json` da `v1.1` (ou da futura `v2_dgx`) para `teste_inferencia_tflite/weights/`.
 - Migrar as otimizações de pipeline da `v1.1` para `tensorflow_ocr/TF_ocr_wolosky_textocr_facebook_v2_dgx/TF_ocr_wolosky_textocr_facebook_v2_dgx.ipynb` com **`float32` + TF32** (sem `mixed_bfloat16`), **15–20 épocas** (`B=64`) ou **10 épocas** (`B=32`), `CALIBRATION_SAMPLES = 1000` e `PATH` da DGX, e executar treino + exportação TFLite FP32/INT8.
-- Avaliar otimizações específicas para embarque **Full INT8 em ESP32-S3** (ex.: detector `320 × 320`, reconhecedor com largura/vocabulário reduzidos de 902 → ~95 caracteres ou QAT para fechar o gap PTQ de ~6 p.p. no INT8, e port do pós-processamento NumPy de `teste_inferencia_tflite/teste_inferencia_tflite.py` para C/C++ em TFLite Micro).
+- Avaliar otimizações de modelo para reduzir latência no **ESP32-S3** (ex.: reconhecedor com `MAX_WIDTH` reduzido de `1352 → 256/320`, vocabulário de `902 → ~95` caracteres ou QAT para fechar o gap PTQ de ~6 p.p. no INT8).
 - Manter `README.md` e `AGENTS.md` atualizados quando novos experimentos forem concluídos ou novos pesos forem promovidos para inferência.
