@@ -1,36 +1,55 @@
-#include <cstdio>
-#include <cstring>
-#include <cstdlib>
-#include <cmath>
 #include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
 
+#include "cJSON.h"
+#include "esp_event.h"
+#include "esp_heap_caps.h"
+#include "esp_http_server.h"
+#include "esp_littlefs.h"
+#include "esp_netif.h"
+#include "esp_timer.h"
+#include "esp_wifi.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/event_groups.h"
 #include "freertos/task.h"
-#include "esp_wifi.h"
-#include "esp_event.h"
-#include "esp_netif.h"
-#include "esp_http_server.h"
 #include "nvs_flash.h"
-#include "esp_heap_caps.h"
-#include "esp_ota_ops.h"
-#include "esp_partition.h"
-#include "esp_flash.h"
-#include "esp_timer.h"
-#include "esp_littlefs.h"
 
-#include "tensorflow/lite/micro/micro_mutable_op_resolver.h"
-#include "tensorflow/lite/micro/tflite_bridge/micro_error_reporter.h"
 #include "tensorflow/lite/micro/micro_interpreter.h"
-#include "tensorflow/lite/schema/schema_generated.h"
+#include "tensorflow/lite/micro/micro_mutable_op_resolver.h"
+#include "tensorflow/lite/micro/schema/schema_generated.h"
 
 const char *ssid = "internet_Vini";
 const char *password = "diversao";
 const int serverPort = 80;
 
-constexpr const char *kModelName = "YuNet INT8";
-constexpr const char *kModelPath = "/littlefs/yunet_n_detector_int8.tflite";
+constexpr const char *kAppName = "OCR-Wolosky INT8";
 constexpr const char *kMountPath = "/littlefs";
+constexpr const char *kDetModelPath = "/littlefs/yunet_n_detector_int8.tflite";
+constexpr const char *kRecModelPath = "/littlefs/ocr_recognizer_int8.tflite";
+constexpr const char *kConfigPath = "/littlefs/ocr_config.json";
+
+constexpr int kDetInputWidth = 640;
+constexpr int kDetInputHeight = 640;
+constexpr int kDetInputChannels = 3;
+constexpr size_t kDetImageSize = kDetInputWidth * kDetInputHeight * kDetInputChannels;
+constexpr int kDetNumCandidates = 8400;
+constexpr int kDetPreNmsTopK = 1000;
+constexpr int kDetMaxDetections = 256;
+constexpr float kDetConfThreshold = 0.25f;
+constexpr float kDetNmsThreshold = 0.45f;
+constexpr size_t kDetArenaSize = 4 * 1024 * 1024;
+
+constexpr int kRecInputHeight = 48;
+constexpr int kRecInputWidth = 1352;
+constexpr int kRecInputChannels = 3;
+constexpr size_t kRecInputBytes = kRecInputHeight * kRecInputWidth * kRecInputChannels;
+constexpr int kRecTimeSteps = 43;
+constexpr size_t kRecArenaSize = 2816 * 1024;
+constexpr size_t kMaxWordBytes = 192;
 
 struct Detection
 {
@@ -41,36 +60,36 @@ struct Detection
   float score;
 };
 
-struct ModelContext
+struct DetectorTensors
 {
-  tflite::ErrorReporter *error_reporter;
-  const tflite::Model *model;
-  tflite::MicroInterpreter *interpreter;
-  TfLiteTensor *input_tensor;
-  TfLiteTensor *output_cls[3];
-  TfLiteTensor *output_bbox[3];
-  TfLiteTensor *output_obj[3];
-  Detection *candidates;
-  int *order;
-  uint8_t *suppressed;
-  Detection *detections;
-  uint8_t *tensor_arena;
-  uint8_t *model_buffer;
-  size_t model_bytes;
-  bool initialized;
-
-  static constexpr int kInputWidth = 320;
-  static constexpr int kInputHeight = 320;
-  static constexpr int kInputChannels = 3;
-  static constexpr int kNumCandidates = 2100;
-  static constexpr int kMaxDetections = 100;
-  static constexpr float kConfThreshold = 0.2f;
-  static constexpr float kNmsThreshold = 0.45f;
-  static constexpr int kImageSize = kInputWidth * kInputHeight * kInputChannels;
-  static constexpr int kTensorArenaSize = 4 * 1024 * 1024;
+  TfLiteTensor *input;
+  TfLiteTensor *cls[3];
+  TfLiteTensor *bbox[3];
+  TfLiteTensor *obj[3];
 };
 
-ModelContext model_ctx = {};
+struct AppContext
+{
+  uint8_t *image_buffer;
+  Detection *detections;
+  char *word_texts;
+  char *vocab_blob;
+  const char **vocab_tokens;
+  int vocab_size;
+  int blank_index;
+  float norm_mean[3];
+  float norm_std[3];
+  int8_t rec_lut[3][256];
+  float det_input_scale;
+  int32_t det_input_zero_point;
+  float rec_input_scale;
+  int32_t rec_input_zero_point;
+  size_t det_model_bytes;
+  size_t rec_model_bytes;
+  size_t det_arena_used;
+  size_t rec_arena_used;
+  bool initialized;
+};
 
 struct InferenceResult
 {
@@ -81,17 +100,28 @@ struct InferenceResult
   uint32_t cls_hash = 0;
   uint32_t bbox_hash = 0;
   uint32_t obj_hash = 0;
+  int64_t det_load_us = 0;
   int64_t input_copy_us = 0;
-  int64_t inference_us = 0;
-  int64_t postprocess_us = 0;
+  int64_t det_inference_us = 0;
+  int64_t det_postprocess_us = 0;
+  int64_t rec_load_us = 0;
+  int64_t rec_inference_us = 0;
   int64_t total_processing_us = 0;
-  size_t internal_before = 0;
+  size_t det_arena_used = 0;
+  size_t rec_arena_used = 0;
   size_t internal_after = 0;
-  size_t psram_before = 0;
   size_t psram_after = 0;
-  size_t min_free_internal = 0;
-  size_t min_free_psram = 0;
 };
+
+static AppContext app_ctx = {};
+static tflite::MicroMutableOpResolver<8> op_resolver;
+static bool op_resolver_ready = false;
+static EventGroupHandle_t s_wifi_event_group;
+static char g_escaped_text[kMaxWordBytes * 6 + 1];
+static char g_chunk_buf[kMaxWordBytes * 6 + 256];
+
+#define WIFI_CONNECTED_BIT BIT0
+#define WIFI_FAIL_BIT BIT1
 
 static uint32_t fnv1a_32(const void *data, size_t size, uint32_t hash = 2166136261u)
 {
@@ -110,20 +140,78 @@ static void set_error(InferenceResult &result, const char *msg)
   result.success = false;
 }
 
-void cleanup_model();
-bool connect_wifi();
-bool initialize_model_ctx();
-InferenceResult run_inference(const uint8_t *image_data);
-void print_mem_telemetry();
-void print_model_memory_report(size_t internal_before,
-                               size_t internal_after,
-                               size_t psram_before,
-                               size_t psram_after);
+static void *allocate_psram(size_t size)
+{
+  void *ptr = heap_caps_malloc(size, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+  if (!ptr)
+  {
+    ptr = malloc(size);
+  }
+  return ptr;
+}
 
-static EventGroupHandle_t s_wifi_event_group;
-#define WIFI_CONNECTED_BIT BIT0
-#define WIFI_FAIL_BIT BIT1
-#define MAXIMUM_RETRY 30
+static void *allocate_arena(size_t size)
+{
+  void *ptr = heap_caps_aligned_alloc(16, size, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+  if (!ptr)
+  {
+    ptr = heap_caps_aligned_alloc(16, size, MALLOC_CAP_8BIT);
+  }
+  return ptr;
+}
+
+static uint8_t *load_file_to_psram(const char *path, size_t *out_size, bool null_terminate = false)
+{
+  FILE *f = fopen(path, "rb");
+  if (!f)
+  {
+    printf("ERRO: Falha ao abrir %s\n", path);
+    return nullptr;
+  }
+
+  if (fseek(f, 0, SEEK_END) != 0)
+  {
+    fclose(f);
+    return nullptr;
+  }
+  long sz = ftell(f);
+  if (sz <= 0 || fseek(f, 0, SEEK_SET) != 0)
+  {
+    fclose(f);
+    printf("ERRO: Arquivo vazio ou inválido: %s\n", path);
+    return nullptr;
+  }
+
+  size_t alloc_size = static_cast<size_t>(sz) + (null_terminate ? 1 : 0);
+  uint8_t *buf = static_cast<uint8_t *>(allocate_psram(alloc_size));
+  if (!buf)
+  {
+    fclose(f);
+    printf("ERRO: Falha ao alocar %u bytes para %s\n",
+           static_cast<unsigned>(alloc_size), path);
+    return nullptr;
+  }
+
+  size_t rd = fread(buf, 1, static_cast<size_t>(sz), f);
+  fclose(f);
+  if (rd != static_cast<size_t>(sz))
+  {
+    free(buf);
+    printf("ERRO: Leitura incompleta de %s (%u/%ld)\n",
+           path, static_cast<unsigned>(rd), sz);
+    return nullptr;
+  }
+
+  if (null_terminate)
+  {
+    buf[sz] = '\0';
+  }
+  if (out_size)
+  {
+    *out_size = static_cast<size_t>(sz);
+  }
+  return buf;
+}
 
 static void wifi_event_handler(void *arg, esp_event_base_t event_base,
                                int32_t event_id, void *event_data)
@@ -139,14 +227,14 @@ static void wifi_event_handler(void *arg, esp_event_base_t event_base,
   }
   else if (event_base == IP_EVENT && event_id == IP_EVENT_STA_GOT_IP)
   {
-    ip_event_got_ip_t *event = (ip_event_got_ip_t *)event_data;
+    ip_event_got_ip_t *event = static_cast<ip_event_got_ip_t *>(event_data);
     printf("WiFi conectado! IP: " IPSTR " Porta: %d\n",
            IP2STR(&event->ip_info.ip), serverPort);
     xEventGroupSetBits(s_wifi_event_group, WIFI_CONNECTED_BIT);
   }
 }
 
-bool connect_wifi()
+static bool connect_wifi()
 {
   printf("=== Conectando ao WiFi ===\n");
   printf("SSID: %s\n", ssid);
@@ -161,24 +249,20 @@ bool connect_wifi()
   esp_event_handler_instance_t instance_any_id;
   esp_event_handler_instance_t instance_got_ip;
   ESP_ERROR_CHECK(esp_event_handler_instance_register(
-      WIFI_EVENT, ESP_EVENT_ANY_ID, &wifi_event_handler, NULL,
-      &instance_any_id));
+      WIFI_EVENT, ESP_EVENT_ANY_ID, &wifi_event_handler, NULL, &instance_any_id));
   ESP_ERROR_CHECK(esp_event_handler_instance_register(
-      IP_EVENT, IP_EVENT_STA_GOT_IP, &wifi_event_handler, NULL,
-      &instance_got_ip));
+      IP_EVENT, IP_EVENT_STA_GOT_IP, &wifi_event_handler, NULL, &instance_got_ip));
 
   wifi_config_t wifi_config = {};
-  strncpy((char *)wifi_config.sta.ssid, ssid, sizeof(wifi_config.sta.ssid));
-  strncpy((char *)wifi_config.sta.password, password,
-          sizeof(wifi_config.sta.password));
+  strncpy(reinterpret_cast<char *>(wifi_config.sta.ssid), ssid, sizeof(wifi_config.sta.ssid));
+  strncpy(reinterpret_cast<char *>(wifi_config.sta.password), password, sizeof(wifi_config.sta.password));
   ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_STA));
   ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_STA, &wifi_config));
   ESP_ERROR_CHECK(esp_wifi_start());
 
   EventBits_t bits = xEventGroupWaitBits(s_wifi_event_group,
                                          WIFI_CONNECTED_BIT | WIFI_FAIL_BIT,
-                                         pdFALSE, pdFALSE,
-                                         pdMS_TO_TICKS(30000));
+                                         pdFALSE, pdFALSE, pdMS_TO_TICKS(30000));
   if (bits & WIFI_CONNECTED_BIT)
   {
     return true;
@@ -187,40 +271,7 @@ bool connect_wifi()
   return false;
 }
 
-void cleanup_model()
-{
-  free(model_ctx.candidates);
-  free(model_ctx.order);
-  free(model_ctx.suppressed);
-  free(model_ctx.detections);
-  model_ctx.candidates = nullptr;
-  model_ctx.order = nullptr;
-  model_ctx.suppressed = nullptr;
-  model_ctx.detections = nullptr;
-  if (model_ctx.model_buffer)
-  {
-    free(model_ctx.model_buffer);
-    model_ctx.model_buffer = nullptr;
-  }
-  if (model_ctx.tensor_arena)
-  {
-    free(model_ctx.tensor_arena);
-    model_ctx.tensor_arena = nullptr;
-  }
-  model_ctx.initialized = false;
-}
-
-void *allocate_memory(size_t size)
-{
-  void *ptr = heap_caps_malloc(size, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-  if (ptr == nullptr)
-  {
-    ptr = malloc(size);
-  }
-  return ptr;
-}
-
-void print_mem_telemetry()
+static void print_mem_telemetry()
 {
   printf("Free heap (geral): %u bytes\n",
          static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_8BIT)));
@@ -228,414 +279,855 @@ void print_mem_telemetry()
          static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_SPIRAM)));
   printf("Free INTERNAL: %u bytes\n",
          static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_INTERNAL)));
-  printf("Largest INTERNAL block: %u bytes\n",
-         static_cast<unsigned>(
-             heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL)));
+  printf("Largest PSRAM block: %u bytes\n",
+         static_cast<unsigned>(heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM)));
 }
 
-void print_model_memory_report(size_t internal_before,
-                               size_t internal_after,
-                               size_t psram_before,
-                               size_t psram_after)
+static bool init_op_resolver()
 {
-  uint32_t flash_bytes = 0;
-  esp_flash_get_size(NULL, &flash_bytes);
-  const esp_partition_t *running_partition = esp_ota_get_running_partition();
-  const size_t app_partition_bytes =
-      running_partition ? running_partition->size : 0;
-  const size_t arena_used = model_ctx.interpreter->arena_used_bytes();
-  const size_t arena_allocated =
-      heap_caps_get_allocated_size(model_ctx.tensor_arena);
-
-  printf("\n=== Relatório de memória do modelo ===\n");
-  printf("Modelo TFLite no littlefs: %u bytes (%.2f MiB)\n",
-         static_cast<unsigned>(model_ctx.model_bytes),
-         model_ctx.model_bytes / (1024.0f * 1024.0f));
-  printf("Cópia do modelo em RAM/PSRAM: %u bytes\n",
-         static_cast<unsigned>(model_ctx.model_bytes));
-  printf("Partição da aplicação: %u bytes\n",
-         static_cast<unsigned>(app_partition_bytes));
-  if (app_partition_bytes > 0)
+  if (op_resolver_ready)
   {
-    printf("Tamanho do modelo equivale a %.2f%% da capacidade da partição da aplicação\n",
-           100.0f * model_ctx.model_bytes / app_partition_bytes);
+    return true;
   }
-  printf("Flash física do ESP32: %u bytes\n",
-         static_cast<unsigned>(flash_bytes));
-
-  printf("Tensor arena usada: %u bytes\n",
-         static_cast<unsigned>(arena_used));
-  printf("Tensor arena alocada: %u bytes | limite configurado: %u bytes\n",
-         static_cast<unsigned>(arena_allocated),
-         static_cast<unsigned>(ModelContext::kTensorArenaSize));
-  printf("Memória interna consumida na inicialização: %d bytes\n",
-         static_cast<int>(internal_before) -
-             static_cast<int>(internal_after));
-  printf("PSRAM consumida na inicialização: %d bytes\n",
-         static_cast<int>(psram_before) -
-             static_cast<int>(psram_after));
-  printf("Buffer HTTP temporário por imagem: %u bytes\n",
-         static_cast<unsigned>(ModelContext::kImageSize));
-  printf("=== Fim do relatório de memória ===\n");
-}
-
-bool load_model()
-{
-  printf("[1] Carregando modelo do littlefs...\n");
-  FILE *f = fopen(kModelPath, "rb");
-  if (!f)
-  {
-    printf("ERRO: Falha ao abrir %s (rode 'pio run -t uploadfs')\n",
-           kModelPath);
-    return false;
-  }
-
-  fseek(f, 0, SEEK_END);
-  long sz = ftell(f);
-  fseek(f, 0, SEEK_SET);
-  if (sz <= 0)
-  {
-    fclose(f);
-    printf("ERRO: Modelo vazio\n");
-    return false;
-  }
-
-  model_ctx.model_buffer = static_cast<uint8_t *>(allocate_memory(sz));
-  if (!model_ctx.model_buffer)
-  {
-    fclose(f);
-    printf("ERRO: Falha ao alocar %ld bytes para o modelo\n", sz);
-    return false;
-  }
-
-  size_t rd = fread(model_ctx.model_buffer, 1, sz, f);
-  fclose(f);
-  if (rd != (size_t)sz)
-  {
-    printf("ERRO: Leitura incompleta (%u/%ld)\n",
-           static_cast<unsigned>(rd), sz);
-    return false;
-  }
-  model_ctx.model_bytes = static_cast<size_t>(sz);
-
-  model_ctx.model = tflite::GetModel(model_ctx.model_buffer);
-  if (model_ctx.model == nullptr)
-  {
-    printf("ERRO: Falha ao carregar modelo\n");
-    return false;
-  }
-
-  if (model_ctx.model->version() != TFLITE_SCHEMA_VERSION)
-  {
-    printf("ERRO: Versão incompatível: %u vs %u\n",
-           static_cast<unsigned>(model_ctx.model->version()),
-           TFLITE_SCHEMA_VERSION);
-    return false;
-  }
-
-  printf("Modelo carregado com sucesso (%ld bytes)\n", sz);
-  return true;
-}
-
-bool initialize_interpreter()
-{
-  printf("[2] Inicializando interpretador...\n");
-
-  model_ctx.tensor_arena = static_cast<uint8_t *>(
-      allocate_memory(ModelContext::kTensorArenaSize));
-
-  if (model_ctx.tensor_arena == nullptr)
-  {
-    printf("ERRO: Falha na alocação de %d bytes\n",
-           ModelContext::kTensorArenaSize);
-    return false;
-  }
-
-  static tflite::MicroMutableOpResolver<6> op_resolver;
   if (op_resolver.AddConv2D() != kTfLiteOk ||
       op_resolver.AddDepthwiseConv2D() != kTfLiteOk ||
       op_resolver.AddPad() != kTfLiteOk ||
       op_resolver.AddMaxPool2D() != kTfLiteOk ||
       op_resolver.AddResizeNearestNeighbor() != kTfLiteOk ||
-      op_resolver.AddAdd() != kTfLiteOk)
+      op_resolver.AddAdd() != kTfLiteOk ||
+      op_resolver.AddMean() != kTfLiteOk ||
+      op_resolver.AddReshape() != kTfLiteOk)
   {
-    printf("ERRO: Falha ao registrar operadores\n");
+    printf("ERRO: Falha ao registrar operadores TFLM\n");
+    return false;
+  }
+  op_resolver_ready = true;
+  return true;
+}
+
+static bool load_ocr_config()
+{
+  size_t json_len = 0;
+  uint8_t *raw = load_file_to_psram(kConfigPath, &json_len, true);
+  if (!raw)
+  {
     return false;
   }
 
-  static tflite::MicroInterpreter static_interpreter(
-      model_ctx.model, op_resolver, model_ctx.tensor_arena,
-      ModelContext::kTensorArenaSize);
-  model_ctx.interpreter = &static_interpreter;
-
-  TfLiteStatus allocate_status = model_ctx.interpreter->AllocateTensors();
-  if (allocate_status != kTfLiteOk)
+  cJSON *root = cJSON_Parse(reinterpret_cast<const char *>(raw));
+  free(raw);
+  if (!root)
   {
-    printf("ERRO: AllocateTensors falhou (código: %d)\n", allocate_status);
+    printf("ERRO: JSON inválido em %s\n", kConfigPath);
     return false;
   }
 
-  model_ctx.input_tensor = model_ctx.interpreter->input(0);
+  cJSON *j_vocab = cJSON_GetObjectItemCaseSensitive(root, "index_to_char");
+  cJSON *j_blank = cJSON_GetObjectItemCaseSensitive(root, "blank_index");
+  cJSON *j_h = cJSON_GetObjectItemCaseSensitive(root, "image_height");
+  cJSON *j_w = cJSON_GetObjectItemCaseSensitive(root, "max_width");
+  cJSON *j_mean = cJSON_GetObjectItemCaseSensitive(root, "normalize_mean");
+  cJSON *j_std = cJSON_GetObjectItemCaseSensitive(root, "normalize_std");
 
-  if (model_ctx.input_tensor == nullptr || model_ctx.input_tensor->dims == nullptr)
+  if (!cJSON_IsArray(j_vocab) || !cJSON_IsNumber(j_blank) ||
+      !cJSON_IsNumber(j_h) || !cJSON_IsNumber(j_w) ||
+      !cJSON_IsArray(j_mean) || !cJSON_IsArray(j_std) ||
+      cJSON_GetArraySize(j_mean) != 3 || cJSON_GetArraySize(j_std) != 3)
   {
-    printf("ERRO: Ponteiros de tensor nulos\n");
-    return false;
-  }
-
-  if (model_ctx.input_tensor->dims->size != 4)
-  {
-    printf("ERRO: Tensor de entrada não é NHWC\n");
-    return false;
-  }
-  const int in_h = model_ctx.input_tensor->dims->data[1];
-  const int in_w = model_ctx.input_tensor->dims->data[2];
-  const int in_c = model_ctx.input_tensor->dims->data[3];
-  if (model_ctx.input_tensor->type != kTfLiteInt8)
-  {
-    printf("ERRO: Tipo de entrada não suportado\n");
-    return false;
-  }
-  if (model_ctx.input_tensor->dims->data[0] != 1 ||
-      in_h != ModelContext::kInputHeight ||
-      in_w != ModelContext::kInputWidth ||
-      in_c != ModelContext::kInputChannels)
-  {
-    printf("ERRO: Shape de entrada inesperada: %dx%dx%d (esperado %dx%dx%d)\n",
-           in_w, in_h, in_c,
-           ModelContext::kInputWidth, ModelContext::kInputHeight,
-           ModelContext::kInputChannels);
-    return false;
-  }
-  if (model_ctx.input_tensor->bytes != ModelContext::kImageSize)
-  {
-    printf("ERRO: Tamanho do tensor de entrada inesperado\n");
+    cJSON_Delete(root);
+    printf("ERRO: Campos obrigatórios ausentes em %s\n", kConfigPath);
     return false;
   }
 
-  if (model_ctx.input_tensor->params.scale != 1.0f / 255.0f ||
-      model_ctx.input_tensor->params.zero_point != -128 ||
-      model_ctx.interpreter->outputs_size() != 9)
+  if (j_h->valueint != kRecInputHeight || j_w->valueint != kRecInputWidth)
   {
-    printf("ERRO: Contrato YuNet incompatível\n");
+    cJSON_Delete(root);
+    printf("ERRO: Dimensões de ocr_config.json incompatíveis\n");
     return false;
   }
 
+  const int vocab_size = cJSON_GetArraySize(j_vocab);
+  const int blank_index = j_blank->valueint;
+  if (vocab_size <= 0 || blank_index < 0 || blank_index >= vocab_size)
+  {
+    cJSON_Delete(root);
+    printf("ERRO: Vocabulário ou blank_index inválido\n");
+    return false;
+  }
+
+  for (int c = 0; c < 3; ++c)
+  {
+    cJSON *jm = cJSON_GetArrayItem(j_mean, c);
+    cJSON *js = cJSON_GetArrayItem(j_std, c);
+    if (!cJSON_IsNumber(jm) || !cJSON_IsNumber(js) || js->valuedouble <= 0.0)
+    {
+      cJSON_Delete(root);
+      printf("ERRO: normalize_mean/std inválido\n");
+      return false;
+    }
+    app_ctx.norm_mean[c] = static_cast<float>(jm->valuedouble);
+    app_ctx.norm_std[c] = static_cast<float>(js->valuedouble);
+  }
+
+  size_t total_str_bytes = 0;
+  for (int i = 0; i < vocab_size; ++i)
+  {
+    cJSON *item = cJSON_GetArrayItem(j_vocab, i);
+    if (!cJSON_IsString(item) || !item->valuestring)
+    {
+      cJSON_Delete(root);
+      printf("ERRO: Entrada inválida em index_to_char[%d]\n", i);
+      return false;
+    }
+    total_str_bytes += strlen(item->valuestring) + 1;
+  }
+
+  app_ctx.vocab_blob = static_cast<char *>(allocate_psram(total_str_bytes));
+  app_ctx.vocab_tokens = static_cast<const char **>(
+      allocate_psram(static_cast<size_t>(vocab_size) * sizeof(const char *)));
+  if (!app_ctx.vocab_blob || !app_ctx.vocab_tokens)
+  {
+    cJSON_Delete(root);
+    printf("ERRO: Falha ao alocar vocabulário\n");
+    return false;
+  }
+
+  char *cursor = app_ctx.vocab_blob;
+  for (int i = 0; i < vocab_size; ++i)
+  {
+    const char *s = cJSON_GetArrayItem(j_vocab, i)->valuestring;
+    size_t len = strlen(s) + 1;
+    memcpy(cursor, s, len);
+    app_ctx.vocab_tokens[i] = cursor;
+    cursor += len;
+  }
+
+  app_ctx.vocab_size = vocab_size;
+  app_ctx.blank_index = blank_index;
+  cJSON_Delete(root);
+  printf("Config OCR carregada: vocab=%d blank=%d blob=%u bytes\n",
+         app_ctx.vocab_size, app_ctx.blank_index,
+         static_cast<unsigned>(total_str_bytes));
+  return true;
+}
+
+static bool validate_detector_tensors(tflite::MicroInterpreter &interpreter, DetectorTensors &tensors)
+{
+  TfLiteTensor *in = interpreter.input(0);
+  if (!in || !in->dims || in->dims->size != 4 || in->type != kTfLiteInt8)
+  {
+    printf("ERRO: Tensor de entrada do detector inválido\n");
+    return false;
+  }
+  if (in->dims->data[0] != 1 ||
+      in->dims->data[1] != kDetInputHeight ||
+      in->dims->data[2] != kDetInputWidth ||
+      in->dims->data[3] != kDetInputChannels ||
+      in->bytes != kDetImageSize)
+  {
+    printf("ERRO: Shape de entrada do detector incompatível\n");
+    return false;
+  }
+  if (std::fabs(in->params.scale - (1.0f / 255.0f)) > 1e-6f ||
+      in->params.zero_point != -128 ||
+      interpreter.outputs_size() != 9)
+  {
+    printf("ERRO: Quantização ou saídas do detector incompatíveis\n");
+    return false;
+  }
+
+  tensors.input = in;
   const int output_indices[3][3] = {{2, 1, 5}, {8, 0, 7}, {3, 6, 4}};
   for (int level = 0; level < 3; ++level)
   {
-    TfLiteTensor **slots[] = {&model_ctx.output_cls[level],
-                             &model_ctx.output_bbox[level],
-                             &model_ctx.output_obj[level]};
+    TfLiteTensor **slots[3] = {&tensors.cls[level], &tensors.bbox[level], &tensors.obj[level]};
     const int stride = 8 << level;
+    const int h = kDetInputHeight / stride;
+    const int w = kDetInputWidth / stride;
     for (int kind = 0; kind < 3; ++kind)
     {
-      TfLiteTensor *out = model_ctx.interpreter->output(output_indices[kind][level]);
-      const int channels = kind == 1 ? 4 : 1;
+      TfLiteTensor *out = interpreter.output(output_indices[kind][level]);
+      const int ch = (kind == 1) ? 4 : 1;
       if (!out || !out->dims || out->type != kTfLiteInt8 ||
           out->dims->size != 4 || out->dims->data[0] != 1 ||
-          out->dims->data[1] != ModelContext::kInputHeight / stride ||
-          out->dims->data[2] != ModelContext::kInputWidth / stride ||
-          out->dims->data[3] != channels ||
-          out->bytes != static_cast<size_t>(ModelContext::kInputHeight / stride *
-                                           (ModelContext::kInputWidth / stride) * channels) ||
-          !std::isfinite(out->params.scale) || out->params.scale <= 0)
+          out->dims->data[1] != h || out->dims->data[2] != w ||
+          out->dims->data[3] != ch ||
+          out->bytes != static_cast<size_t>(h * w * ch) ||
+          !std::isfinite(out->params.scale) || out->params.scale <= 0.0f)
       {
-        printf("ERRO: Saída YuNet inválida\n");
+        printf("ERRO: Saída do detector inválida (level=%d kind=%d)\n", level, kind);
         return false;
       }
       *slots[kind] = out;
     }
   }
-
-  model_ctx.candidates = static_cast<Detection *>(allocate_memory(ModelContext::kNumCandidates * sizeof(Detection)));
-  model_ctx.order = static_cast<int *>(allocate_memory(ModelContext::kNumCandidates * sizeof(int)));
-  model_ctx.suppressed = static_cast<uint8_t *>(allocate_memory(ModelContext::kNumCandidates));
-  model_ctx.detections = static_cast<Detection *>(allocate_memory(ModelContext::kMaxDetections * sizeof(Detection)));
-  if (!model_ctx.candidates || !model_ctx.order ||
-      !model_ctx.suppressed || !model_ctx.detections)
-    return false;
-
-  const char *input_type_name =
-      model_ctx.input_tensor->type == kTfLiteInt8 ? "int8" : "uint8";
-  printf("Entrada: %dx%dx%d type=%s scale=%.9f zero_point=%ld\n",
-         in_w, in_h, in_c, input_type_name,
-         model_ctx.input_tensor->params.scale,
-         (long)model_ctx.input_tensor->params.zero_point);
-  printf("Arena usada: %u/%d bytes\n",
-         static_cast<unsigned>(model_ctx.interpreter->arena_used_bytes()),
-         ModelContext::kTensorArenaSize);
-  printf("Interpretador inicializado com sucesso\n");
   return true;
 }
 
-bool initialize_model_ctx()
+static bool validate_recognizer_tensors(tflite::MicroInterpreter &interpreter,
+                                        TfLiteTensor **out_in,
+                                        TfLiteTensor **out_logits)
 {
-  printf("=== Inicializando Modelo %s ===\n", kModelName);
+  TfLiteTensor *in = interpreter.input(0);
+  TfLiteTensor *out = interpreter.output(0);
+  if (!in || !in->dims || in->dims->size != 4 || in->type != kTfLiteInt8)
+  {
+    printf("ERRO: Tensor de entrada do reconhecedor inválido\n");
+    return false;
+  }
+  if (in->dims->data[0] != 1 ||
+      in->dims->data[1] != kRecInputHeight ||
+      in->dims->data[2] != kRecInputWidth ||
+      in->dims->data[3] != kRecInputChannels ||
+      in->bytes != kRecInputBytes ||
+      !std::isfinite(in->params.scale) || in->params.scale <= 0.0f)
+  {
+    printf("ERRO: Contrato de entrada do reconhecedor incompatível\n");
+    return false;
+  }
+  if (!out || !out->dims || out->dims->size != 3 || out->type != kTfLiteInt8 ||
+      out->dims->data[0] != 1 ||
+      out->dims->data[1] != kRecTimeSteps ||
+      out->dims->data[2] != app_ctx.vocab_size ||
+      out->bytes != static_cast<size_t>(kRecTimeSteps * app_ctx.vocab_size) ||
+      !std::isfinite(out->params.scale) || out->params.scale <= 0.0f)
+  {
+    printf("ERRO: Contrato de saída do reconhecedor incompatível\n");
+    return false;
+  }
+  *out_in = in;
+  *out_logits = out;
+  return true;
+}
 
-  static tflite::MicroErrorReporter micro_error_reporter;
-  model_ctx.error_reporter = &micro_error_reporter;
+static void build_recognizer_lut(float scale, int32_t zero_point)
+{
+  for (int c = 0; c < 3; ++c)
+  {
+    for (int v = 0; v < 256; ++v)
+    {
+      const float norm = (static_cast<float>(v) / 255.0f - app_ctx.norm_mean[c]) / app_ctx.norm_std[c];
+      const int q = static_cast<int>(std::nearbyintf(norm / scale + static_cast<float>(zero_point)));
+      app_ctx.rec_lut[c][v] = static_cast<int8_t>(std::max(-128, std::min(127, q)));
+    }
+  }
+}
 
-  if (!load_model())
+static bool probe_detector_model()
+{
+  size_t model_bytes = 0;
+  uint8_t *model_buf = load_file_to_psram(kDetModelPath, &model_bytes);
+  if (!model_buf)
+  {
+    return false;
+  }
+  uint8_t *arena = static_cast<uint8_t *>(allocate_arena(kDetArenaSize));
+  if (!arena)
+  {
+    free(model_buf);
+    printf("ERRO: Falha ao alocar arena do detector (%u bytes)\n",
+           static_cast<unsigned>(kDetArenaSize));
+    return false;
+  }
+
+  bool ok = false;
+  const tflite::Model *model = tflite::GetModel(model_buf);
+  if (model && model->version() == TFLITE_SCHEMA_VERSION)
+  {
+    tflite::MicroInterpreter interpreter(model, op_resolver, arena, kDetArenaSize);
+    interpreter.SetModelBuffer(model_buf, model_bytes);
+    if (interpreter.AllocateTensors() == kTfLiteOk)
+    {
+      DetectorTensors tensors{};
+      if (validate_detector_tensors(interpreter, tensors))
+      {
+        app_ctx.det_model_bytes = model_bytes;
+        app_ctx.det_arena_used = interpreter.arena_used_bytes();
+        app_ctx.det_input_scale = tensors.input->params.scale;
+        app_ctx.det_input_zero_point = tensors.input->params.zero_point;
+        printf("Detector validado | modelo=%u B | arena=%u/%u B\n",
+               static_cast<unsigned>(model_bytes),
+               static_cast<unsigned>(app_ctx.det_arena_used),
+               static_cast<unsigned>(kDetArenaSize));
+        ok = true;
+      }
+    }
+    else
+    {
+      printf("ERRO: AllocateTensors do detector falhou (arena=%u B)\n",
+             static_cast<unsigned>(kDetArenaSize));
+    }
+  }
+
+  free(arena);
+  free(model_buf);
+  return ok;
+}
+
+static bool probe_recognizer_model()
+{
+  size_t model_bytes = 0;
+  uint8_t *model_buf = load_file_to_psram(kRecModelPath, &model_bytes);
+  if (!model_buf)
+  {
+    return false;
+  }
+  uint8_t *arena = static_cast<uint8_t *>(allocate_arena(kRecArenaSize));
+  if (!arena)
+  {
+    free(model_buf);
+    printf("ERRO: Falha ao alocar arena do reconhecedor (%u bytes)\n",
+           static_cast<unsigned>(kRecArenaSize));
+    return false;
+  }
+
+  bool ok = false;
+  const tflite::Model *model = tflite::GetModel(model_buf);
+  if (model && model->version() == TFLITE_SCHEMA_VERSION)
+  {
+    tflite::MicroInterpreter interpreter(model, op_resolver, arena, kRecArenaSize);
+    interpreter.SetModelBuffer(model_buf, model_bytes);
+    if (interpreter.AllocateTensors() == kTfLiteOk)
+    {
+      TfLiteTensor *in = nullptr;
+      TfLiteTensor *out = nullptr;
+      if (validate_recognizer_tensors(interpreter, &in, &out))
+      {
+        app_ctx.rec_model_bytes = model_bytes;
+        app_ctx.rec_arena_used = interpreter.arena_used_bytes();
+        app_ctx.rec_input_scale = in->params.scale;
+        app_ctx.rec_input_zero_point = in->params.zero_point;
+        build_recognizer_lut(in->params.scale, in->params.zero_point);
+        printf("Reconhecedor validado | modelo=%u B | arena=%u/%u B | scale=%.9f zp=%ld\n",
+               static_cast<unsigned>(model_bytes),
+               static_cast<unsigned>(app_ctx.rec_arena_used),
+               static_cast<unsigned>(kRecArenaSize),
+               app_ctx.rec_input_scale,
+               static_cast<long>(app_ctx.rec_input_zero_point));
+        ok = true;
+      }
+    }
+    else
+    {
+      printf("ERRO: AllocateTensors do reconhecedor falhou (arena=%u B)\n",
+             static_cast<unsigned>(kRecArenaSize));
+    }
+  }
+
+  free(arena);
+  free(model_buf);
+  return ok;
+}
+
+static bool initialize_app()
+{
+  printf("=== Inicializando %s ===\n", kAppName);
+
+  if (!init_op_resolver())
+  {
+    return false;
+  }
+  if (!load_ocr_config())
   {
     return false;
   }
 
-  if (!initialize_interpreter())
+  app_ctx.image_buffer = static_cast<uint8_t *>(allocate_psram(kDetImageSize));
+  app_ctx.detections = static_cast<Detection *>(
+      allocate_psram(kDetMaxDetections * sizeof(Detection)));
+  app_ctx.word_texts = static_cast<char *>(
+      allocate_psram(kDetMaxDetections * kMaxWordBytes));
+  if (!app_ctx.image_buffer || !app_ctx.detections || !app_ctx.word_texts)
   {
-    cleanup_model();
+    printf("ERRO: Falha ao alocar buffers permanentes em PSRAM\n");
     return false;
   }
 
-  model_ctx.initialized = true;
-  printf("=== Modelo inicializado com sucesso ===\n");
+  if (!probe_detector_model())
+  {
+    return false;
+  }
+  if (!probe_recognizer_model())
+  {
+    return false;
+  }
+
+  app_ctx.initialized = true;
+  printf("=== Inicialização concluída ===\n");
+  print_mem_telemetry();
   return true;
 }
 
-void load_input_quantized(const uint8_t *src)
-{
-  for (size_t i = 0; i < model_ctx.input_tensor->bytes; ++i)
-    model_ctx.input_tensor->data.int8[i] = static_cast<int8_t>(static_cast<int>(src[i]) - 128);
-}
-
-static float tensor_value(const TfLiteTensor *tensor, int index)
+static inline float tensor_value(const TfLiteTensor *tensor, int index)
 {
   return (static_cast<int>(tensor->data.int8[index]) - tensor->params.zero_point) * tensor->params.scale;
+}
+
+static inline float clamped_sigmoid(float x)
+{
+  const float c = std::max(-60.0f, std::min(60.0f, x));
+  return 1.0f / (1.0f + std::exp(-c));
 }
 
 static float box_iou(const Detection &a, const Detection &b)
 {
   const float w = std::max(0.0f, std::min(a.x2, b.x2) - std::max(a.x1, b.x1));
   const float h = std::max(0.0f, std::min(a.y2, b.y2) - std::max(a.y1, b.y1));
-  const float intersection = w * h;
+  const float inter = w * h;
   const float total = (a.x2 - a.x1) * (a.y2 - a.y1) +
-                      (b.x2 - b.x1) * (b.y2 - b.y1) - intersection;
-  return total > 0 ? intersection / total : 0.0f;
+                      (b.x2 - b.x1) * (b.y2 - b.y1) - inter;
+  return total > 0.0f ? inter / total : 0.0f;
 }
 
-static size_t postprocess()
+static bool postprocess_detections(const DetectorTensors &tensors, size_t *out_count)
 {
+  Detection *candidates = static_cast<Detection *>(
+      allocate_psram(kDetNumCandidates * sizeof(Detection)));
+  int *order = static_cast<int *>(allocate_psram(kDetNumCandidates * sizeof(int)));
+  uint8_t *suppressed = static_cast<uint8_t *>(allocate_psram(kDetNumCandidates));
+  if (!candidates || !order || !suppressed)
+  {
+    free(suppressed);
+    free(order);
+    free(candidates);
+    return false;
+  }
+
   int count = 0;
   for (int level = 0; level < 3; ++level)
   {
     const int stride = 8 << level;
-    const int width = ModelContext::kInputWidth / stride;
-    const int height = ModelContext::kInputHeight / stride;
-    for (int i = 0; i < width * height; ++i)
+    const int width = kDetInputWidth / stride;
+    const int height = kDetInputHeight / stride;
+    const int cells = width * height;
+    for (int i = 0; i < cells; ++i)
     {
-      const float cls = tensor_value(model_ctx.output_cls[level], i);
-      const float obj = tensor_value(model_ctx.output_obj[level], i);
-      const float score = 1.0f / (1.0f + expf(-cls)) / (1.0f + expf(-obj));
-      if (score < ModelContext::kConfThreshold)
+      const float cls = tensor_value(tensors.cls[level], i);
+      const float obj = tensor_value(tensors.obj[level], i);
+      const float score = clamped_sigmoid(cls) * clamped_sigmoid(obj);
+      if (score < kDetConfThreshold)
+      {
         continue;
-      const TfLiteTensor *bbox = model_ctx.output_bbox[level];
-      const float cx = (i % width + tensor_value(bbox, i * 4)) * stride;
-      const float cy = (i / width + tensor_value(bbox, i * 4 + 1)) * stride;
-      const float w = expf(tensor_value(bbox, i * 4 + 2)) * stride;
-      const float h = expf(tensor_value(bbox, i * 4 + 3)) * stride;
-      Detection &box = model_ctx.candidates[count];
-      box = {std::max(0.0f, std::min(float(ModelContext::kInputWidth), cx - w * 0.5f)),
-             std::max(0.0f, std::min(float(ModelContext::kInputHeight), cy - h * 0.5f)),
-             std::max(0.0f, std::min(float(ModelContext::kInputWidth), cx + w * 0.5f)),
-             std::max(0.0f, std::min(float(ModelContext::kInputHeight), cy + h * 0.5f)), score};
+      }
+      const TfLiteTensor *bbox = tensors.bbox[level];
+      const float cx = (static_cast<float>(i % width) + tensor_value(bbox, i * 4)) * stride;
+      const float cy = (static_cast<float>(i / width) + tensor_value(bbox, i * 4 + 1)) * stride;
+      const float bw = std::exp(std::max(-20.0f, std::min(20.0f, tensor_value(bbox, i * 4 + 2)))) * stride;
+      const float bh = std::exp(std::max(-20.0f, std::min(20.0f, tensor_value(bbox, i * 4 + 3)))) * stride;
+      Detection box = {
+          std::max(0.0f, std::min(static_cast<float>(kDetInputWidth), cx - bw * 0.5f)),
+          std::max(0.0f, std::min(static_cast<float>(kDetInputHeight), cy - bh * 0.5f)),
+          std::max(0.0f, std::min(static_cast<float>(kDetInputWidth), cx + bw * 0.5f)),
+          std::max(0.0f, std::min(static_cast<float>(kDetInputHeight), cy + bh * 0.5f)),
+          score};
       if (box.x2 <= box.x1 || box.y2 <= box.y1)
+      {
         continue;
-      model_ctx.order[count] = count;
+      }
+      candidates[count] = box;
+      order[count] = count;
       ++count;
     }
   }
-  std::sort(model_ctx.order, model_ctx.order + count, [](int a, int b) {
-    const float sa = model_ctx.candidates[a].score;
-    const float sb = model_ctx.candidates[b].score;
+
+  std::sort(order, order + count, [candidates](int a, int b) {
+    const float sa = candidates[a].score;
+    const float sb = candidates[b].score;
     return sa == sb ? a < b : sa > sb;
   });
-  count = std::min(count, 1000);
-  memset(model_ctx.suppressed, 0, ModelContext::kNumCandidates);
+
+  count = std::min(count, kDetPreNmsTopK);
+  memset(suppressed, 0, kDetNumCandidates);
   size_t kept = 0;
-  for (int i = 0; i < count && kept < ModelContext::kMaxDetections; ++i)
+  for (int i = 0; i < count && kept < kDetMaxDetections; ++i)
   {
-    const int index = model_ctx.order[i];
-    if (model_ctx.suppressed[index])
+    const int idx = order[i];
+    if (suppressed[idx])
+    {
       continue;
-    const Detection &box = model_ctx.candidates[index];
-    model_ctx.detections[kept++] = box;
+    }
+    const Detection &box = candidates[idx];
+    app_ctx.detections[kept++] = box;
     for (int j = i + 1; j < count; ++j)
     {
-      const int other = model_ctx.order[j];
-      if (!model_ctx.suppressed[other] && box_iou(box, model_ctx.candidates[other]) > ModelContext::kNmsThreshold)
-        model_ctx.suppressed[other] = 1;
+      const int other = order[j];
+      if (!suppressed[other] && box_iou(box, candidates[other]) > kDetNmsThreshold)
+      {
+        suppressed[other] = 1;
+      }
     }
   }
-  return kept;
+
+  free(suppressed);
+  free(order);
+  free(candidates);
+  *out_count = kept;
+  return true;
 }
 
-InferenceResult run_inference(const uint8_t *image_data)
+static void prepare_word_input(const uint8_t *image_rgb, const Detection &box, int8_t *dst)
+{
+  const int8_t white0 = app_ctx.rec_lut[0][255];
+  const int8_t white1 = app_ctx.rec_lut[1][255];
+  const int8_t white2 = app_ctx.rec_lut[2][255];
+  if (white0 == white1 && white1 == white2)
+  {
+    memset(dst, static_cast<uint8_t>(white0), kRecInputBytes);
+  }
+  else
+  {
+    for (size_t i = 0; i < kRecInputBytes; i += 3)
+    {
+      dst[i] = white0;
+      dst[i + 1] = white1;
+      dst[i + 2] = white2;
+    }
+  }
+
+  const int left = std::max(0, std::min(kDetInputWidth - 1, static_cast<int>(std::floor(box.x1))));
+  const int top = std::max(0, std::min(kDetInputHeight - 1, static_cast<int>(std::floor(box.y1))));
+  const int right = std::max(left + 1, std::min(kDetInputWidth, static_cast<int>(std::ceil(box.x2))));
+  const int bottom = std::max(top + 1, std::min(kDetInputHeight, static_cast<int>(std::ceil(box.y2))));
+  const int crop_w = right - left;
+  const int crop_h = bottom - top;
+
+  const float scale = std::min(static_cast<float>(kRecInputHeight) / static_cast<float>(crop_h),
+                               static_cast<float>(kRecInputWidth) / static_cast<float>(crop_w));
+  const int rw = std::max(1, std::min(kRecInputWidth, static_cast<int>(std::lround(crop_w * scale))));
+  const int rh = std::max(1, std::min(kRecInputHeight, static_cast<int>(std::lround(crop_h * scale))));
+  const int y_offset = (kRecInputHeight - rh) / 2;
+
+  const float scale_x = static_cast<float>(crop_w) / static_cast<float>(rw);
+  const float scale_y = static_cast<float>(crop_h) / static_cast<float>(rh);
+
+  for (int dy = 0; dy < rh; ++dy)
+  {
+    const float sy = (static_cast<float>(dy) + 0.5f) * scale_y - 0.5f;
+    const float sy_clamped = std::max(0.0f, std::min(static_cast<float>(crop_h - 1), sy));
+    const int y0 = static_cast<int>(std::floor(sy_clamped));
+    const int y1 = std::min(crop_h - 1, y0 + 1);
+    const float fy = sy_clamped - static_cast<float>(y0);
+    const float wy0 = 1.0f - fy;
+
+    const uint8_t *row0 = image_rgb + (static_cast<size_t>(top + y0) * kDetInputWidth + left) * 3;
+    const uint8_t *row1 = image_rgb + (static_cast<size_t>(top + y1) * kDetInputWidth + left) * 3;
+    int8_t *out_row = dst + static_cast<size_t>(y_offset + dy) * kRecInputWidth * 3;
+
+    for (int dx = 0; dx < rw; ++dx)
+    {
+      const float sx = (static_cast<float>(dx) + 0.5f) * scale_x - 0.5f;
+      const float sx_clamped = std::max(0.0f, std::min(static_cast<float>(crop_w - 1), sx));
+      const int x0 = static_cast<int>(std::floor(sx_clamped));
+      const int x1 = std::min(crop_w - 1, x0 + 1);
+      const float fx = sx_clamped - static_cast<float>(x0);
+      const float wx0 = 1.0f - fx;
+
+      const uint8_t *p00 = row0 + x0 * 3;
+      const uint8_t *p01 = row0 + x1 * 3;
+      const uint8_t *p10 = row1 + x0 * 3;
+      const uint8_t *p11 = row1 + x1 * 3;
+
+      for (int c = 0; c < 3; ++c)
+      {
+        const float top_v = wx0 * p00[c] + fx * p01[c];
+        const float bot_v = wx0 * p10[c] + fx * p11[c];
+        const int pix = std::max(0, std::min(255, static_cast<int>(std::nearbyintf(wy0 * top_v + fy * bot_v))));
+        out_row[dx * 3 + c] = app_ctx.rec_lut[c][pix];
+      }
+    }
+  }
+}
+
+static void decode_ctc_greedy(const int8_t *logits, char *dst, size_t max_len)
+{
+  int prev = -1;
+  size_t pos = 0;
+  const int vocab = app_ctx.vocab_size;
+
+  for (int t = 0; t < kRecTimeSteps; ++t)
+  {
+    const int8_t *row = logits + static_cast<size_t>(t) * vocab;
+    int best = 0;
+    int8_t best_val = row[0];
+    for (int c = 1; c < vocab; ++c)
+    {
+      if (row[c] > best_val)
+      {
+        best_val = row[c];
+        best = c;
+      }
+    }
+
+    if (best != prev && best != app_ctx.blank_index)
+    {
+      const char *tok = app_ctx.vocab_tokens[best];
+      const size_t tok_len = strlen(tok);
+      if (pos + tok_len < max_len)
+      {
+        memcpy(dst + pos, tok, tok_len);
+        pos += tok_len;
+      }
+    }
+    prev = best;
+  }
+  dst[pos] = '\0';
+}
+
+static bool run_detector_stage(const uint8_t *image_rgb, InferenceResult &result)
+{
+  const int64_t t_load = esp_timer_get_time();
+  size_t model_bytes = 0;
+  uint8_t *model_buf = load_file_to_psram(kDetModelPath, &model_bytes);
+  if (!model_buf)
+  {
+    set_error(result, "Falha ao carregar detector");
+    return false;
+  }
+  uint8_t *arena = static_cast<uint8_t *>(allocate_arena(kDetArenaSize));
+  if (!arena)
+  {
+    free(model_buf);
+    set_error(result, "Falha ao alocar arena do detector");
+    return false;
+  }
+  result.det_load_us = esp_timer_get_time() - t_load;
+
+  bool ok = false;
+  {
+    const tflite::Model *model = tflite::GetModel(model_buf);
+    if (!model || model->version() != TFLITE_SCHEMA_VERSION)
+    {
+      set_error(result, "FlatBuffer do detector inválido");
+    }
+    else
+    {
+      tflite::MicroInterpreter interpreter(model, op_resolver, arena, kDetArenaSize);
+      interpreter.SetModelBuffer(model_buf, model_bytes);
+      DetectorTensors tensors{};
+      if (interpreter.AllocateTensors() != kTfLiteOk ||
+          !validate_detector_tensors(interpreter, tensors))
+      {
+        set_error(result, "Falha ao preparar detector");
+      }
+      else
+      {
+        result.det_arena_used = interpreter.arena_used_bytes();
+
+        const int64_t t_copy = esp_timer_get_time();
+        for (size_t i = 0; i < kDetImageSize; ++i)
+        {
+          tensors.input->data.int8[i] = static_cast<int8_t>(static_cast<int>(image_rgb[i]) - 128);
+        }
+        result.input_hash = fnv1a_32(tensors.input->data.raw, tensors.input->bytes);
+        result.input_copy_us = esp_timer_get_time() - t_copy;
+
+        const int64_t t_inf = esp_timer_get_time();
+        const TfLiteStatus status = interpreter.Invoke();
+        result.det_inference_us = esp_timer_get_time() - t_inf;
+
+        if (status != kTfLiteOk)
+        {
+          set_error(result, "Falha na inferência do detector");
+        }
+        else
+        {
+          const int64_t t_post = esp_timer_get_time();
+          result.cls_hash = result.bbox_hash = result.obj_hash = 2166136261u;
+          for (int level = 0; level < 3; ++level)
+          {
+            result.cls_hash = fnv1a_32(tensors.cls[level]->data.raw, tensors.cls[level]->bytes, result.cls_hash);
+            result.bbox_hash = fnv1a_32(tensors.bbox[level]->data.raw, tensors.bbox[level]->bytes, result.bbox_hash);
+            result.obj_hash = fnv1a_32(tensors.obj[level]->data.raw, tensors.obj[level]->bytes, result.obj_hash);
+          }
+          if (!postprocess_detections(tensors, &result.detections_count))
+          {
+            set_error(result, "Falha de memória no pós-processamento");
+          }
+          else
+          {
+            ok = true;
+          }
+          result.det_postprocess_us = esp_timer_get_time() - t_post;
+        }
+      }
+    }
+  }
+
+  free(arena);
+  free(model_buf);
+  return ok;
+}
+
+static bool run_recognizer_stage(const uint8_t *image_rgb, InferenceResult &result)
+{
+  if (result.detections_count == 0)
+  {
+    return true;
+  }
+
+  const int64_t t_load = esp_timer_get_time();
+  size_t model_bytes = 0;
+  uint8_t *model_buf = load_file_to_psram(kRecModelPath, &model_bytes);
+  if (!model_buf)
+  {
+    set_error(result, "Falha ao carregar reconhecedor");
+    return false;
+  }
+  uint8_t *arena = static_cast<uint8_t *>(allocate_arena(kRecArenaSize));
+  if (!arena)
+  {
+    free(model_buf);
+    set_error(result, "Falha ao alocar arena do reconhecedor");
+    return false;
+  }
+  result.rec_load_us = esp_timer_get_time() - t_load;
+
+  bool ok = false;
+  {
+    const tflite::Model *model = tflite::GetModel(model_buf);
+    if (!model || model->version() != TFLITE_SCHEMA_VERSION)
+    {
+      set_error(result, "FlatBuffer do reconhecedor inválido");
+    }
+    else
+    {
+      tflite::MicroInterpreter interpreter(model, op_resolver, arena, kRecArenaSize);
+      interpreter.SetModelBuffer(model_buf, model_bytes);
+      TfLiteTensor *in = nullptr;
+      TfLiteTensor *out = nullptr;
+      if (interpreter.AllocateTensors() != kTfLiteOk ||
+          !validate_recognizer_tensors(interpreter, &in, &out))
+      {
+        set_error(result, "Falha ao preparar reconhecedor");
+      }
+      else
+      {
+        result.rec_arena_used = interpreter.arena_used_bytes();
+        const int64_t t_rec = esp_timer_get_time();
+        ok = true;
+        for (size_t i = 0; i < result.detections_count; ++i)
+        {
+          char *word_dst = app_ctx.word_texts + i * kMaxWordBytes;
+          prepare_word_input(image_rgb, app_ctx.detections[i], in->data.int8);
+          if (interpreter.Invoke() != kTfLiteOk)
+          {
+            set_error(result, "Falha na inferência do reconhecedor");
+            ok = false;
+            break;
+          }
+          decode_ctc_greedy(out->data.int8, word_dst, kMaxWordBytes);
+        }
+        result.rec_inference_us = esp_timer_get_time() - t_rec;
+      }
+    }
+  }
+
+  free(arena);
+  free(model_buf);
+  return ok;
+}
+
+static InferenceResult run_ocr_pipeline(const uint8_t *image_rgb)
 {
   InferenceResult result{};
-  if (!model_ctx.initialized)
+  if (!app_ctx.initialized)
   {
-    set_error(result, "Modelo não inicializado");
+    set_error(result, "Modelos não inicializados");
     return result;
   }
 
-  result.internal_before = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
-  result.psram_before = heap_caps_get_free_size(MALLOC_CAP_SPIRAM);
   const int64_t total_start = esp_timer_get_time();
-
-  const int64_t input_start = esp_timer_get_time();
-  load_input_quantized(image_data);
-  result.input_hash = fnv1a_32(model_ctx.input_tensor->data.raw,
-                              model_ctx.input_tensor->bytes);
-  result.input_copy_us = esp_timer_get_time() - input_start;
-
-  const int64_t inference_start = esp_timer_get_time();
-  const TfLiteStatus invoke_status = model_ctx.interpreter->Invoke();
-  result.inference_us = esp_timer_get_time() - inference_start;
-
-  if (invoke_status != kTfLiteOk)
+  if (run_detector_stage(image_rgb, result) &&
+      run_recognizer_stage(image_rgb, result))
   {
-    set_error(result, "Falha na inferência");
-    result.internal_after = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
-    result.psram_after = heap_caps_get_free_size(MALLOC_CAP_SPIRAM);
-    return result;
+    result.success = true;
   }
-
-  const int64_t postprocess_start = esp_timer_get_time();
-  result.cls_hash = result.bbox_hash = result.obj_hash = 2166136261u;
-  for (int level = 0; level < 3; ++level)
-  {
-    const TfLiteTensor *cls = model_ctx.output_cls[level];
-    const TfLiteTensor *bbox = model_ctx.output_bbox[level];
-    const TfLiteTensor *obj = model_ctx.output_obj[level];
-    result.cls_hash = fnv1a_32(cls->data.raw, cls->bytes, result.cls_hash);
-    result.bbox_hash = fnv1a_32(bbox->data.raw, bbox->bytes, result.bbox_hash);
-    result.obj_hash = fnv1a_32(obj->data.raw, obj->bytes, result.obj_hash);
-  }
-  result.detections_count = postprocess();
-  result.success = true;
-  result.postprocess_us = esp_timer_get_time() - postprocess_start;
   result.total_processing_us = esp_timer_get_time() - total_start;
   result.internal_after = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
   result.psram_after = heap_caps_get_free_size(MALLOC_CAP_SPIRAM);
-  result.min_free_internal =
-      heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL);
-  result.min_free_psram = heap_caps_get_minimum_free_size(MALLOC_CAP_SPIRAM);
   return result;
+}
+
+static void escape_json_string(const char *src, char *dst, size_t dst_size)
+{
+  size_t out = 0;
+  for (size_t i = 0; src[i] != '\0' && out + 7 < dst_size; ++i)
+  {
+    const unsigned char c = static_cast<unsigned char>(src[i]);
+    if (c == '"' || c == '\\')
+    {
+      dst[out++] = '\\';
+      dst[out++] = static_cast<char>(c);
+    }
+    else if (c == '\b')
+    {
+      dst[out++] = '\\';
+      dst[out++] = 'b';
+    }
+    else if (c == '\f')
+    {
+      dst[out++] = '\\';
+      dst[out++] = 'f';
+    }
+    else if (c == '\n')
+    {
+      dst[out++] = '\\';
+      dst[out++] = 'n';
+    }
+    else if (c == '\r')
+    {
+      dst[out++] = '\\';
+      dst[out++] = 'r';
+    }
+    else if (c == '\t')
+    {
+      dst[out++] = '\\';
+      dst[out++] = 't';
+    }
+    else if (c < 0x20)
+    {
+      out += static_cast<size_t>(snprintf(dst + out, dst_size - out, "\\u%04x", c));
+    }
+    else
+    {
+      dst[out++] = static_cast<char>(c);
+    }
+  }
+  dst[out] = '\0';
 }
 
 static void build_status_json(char *buf, size_t len)
 {
-  const TfLiteTensor *in = model_ctx.input_tensor;
   snprintf(buf, len,
            "{\"success\":%s,\"model_initialized\":%s,"
-           "\"input_shape\":[1,320,320,3],\"input_dtype\":\"int8\","
-           "\"input_width\":320,\"input_height\":320,"
-           "\"input_bytes\":%d,\"input_scale\":%.12g,\"input_zero_point\":%ld,"
-           "\"num_candidates\":2100,\"transport_dtype\":\"uint8\",\"output_shapes\":[[1,20,20,4],[1,20,20,1],[1,40,40,1],[1,40,40,1],[1,10,10,1],[1,10,10,1],[1,20,20,1],[1,10,10,4],[1,40,40,4]],\"heap_free\":%u}",
-           model_ctx.initialized ? "true" : "false",
-           model_ctx.initialized ? "true" : "false", ModelContext::kImageSize,
-           in ? in->params.scale : 0.0, in ? (long)in->params.zero_point : 0L,
-           static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_8BIT)));
+           "\"input_shape\":[1,%d,%d,%d],\"input_dtype\":\"int8\","
+           "\"input_width\":%d,\"input_height\":%d,"
+           "\"input_bytes\":%u,\"input_scale\":%.12g,\"input_zero_point\":%ld,"
+           "\"num_candidates\":%d,\"transport_dtype\":\"uint8\","
+           "\"recognizer_input_shape\":[1,%d,%d,%d],"
+           "\"recognizer_vocab_size\":%d,"
+           "\"detector_arena_used\":%u,\"detector_arena_capacity\":%u,"
+           "\"recognizer_arena_used\":%u,\"recognizer_arena_capacity\":%u,"
+           "\"detector_model_bytes\":%u,\"recognizer_model_bytes\":%u,"
+           "\"heap_free\":%u,\"psram_free\":%u}",
+           app_ctx.initialized ? "true" : "false",
+           app_ctx.initialized ? "true" : "false",
+           kDetInputHeight, kDetInputWidth, kDetInputChannels,
+           kDetInputWidth, kDetInputHeight,
+           static_cast<unsigned>(kDetImageSize),
+           static_cast<double>(app_ctx.det_input_scale),
+           static_cast<long>(app_ctx.det_input_zero_point),
+           kDetNumCandidates,
+           kRecInputHeight, kRecInputWidth, kRecInputChannels,
+           app_ctx.vocab_size,
+           static_cast<unsigned>(app_ctx.det_arena_used),
+           static_cast<unsigned>(kDetArenaSize),
+           static_cast<unsigned>(app_ctx.rec_arena_used),
+           static_cast<unsigned>(kRecArenaSize),
+           static_cast<unsigned>(app_ctx.det_model_bytes),
+           static_cast<unsigned>(app_ctx.rec_model_bytes),
+           static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_8BIT)),
+           static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_SPIRAM)));
 }
 
 static void build_error_json(const InferenceResult &res, char *buf, size_t len)
@@ -646,9 +1138,9 @@ static void build_error_json(const InferenceResult &res, char *buf, size_t len)
 
 static esp_err_t status_handler(httpd_req_t *req)
 {
-  char body[512];
+  char body[768];
   build_status_json(body, sizeof(body));
-  httpd_resp_set_type(req, "application/json");
+  httpd_resp_set_type(req, "application/json; charset=utf-8");
   httpd_resp_sendstr(req, body);
   return ESP_OK;
 }
@@ -658,11 +1150,12 @@ static esp_err_t root_handler(httpd_req_t *req)
   char body[512];
   snprintf(body, sizeof(body),
            "<!DOCTYPE html><html><body><h1>%s API</h1>"
-           "<p><b>POST /predict_bin</b>: %d bytes RGB uint8 NHWC</p>"
-           "<p>Entrada RGB 320x320. Retorna caixas e scores YuNet em JSON.</p>"
+           "<p><b>POST /predict_bin</b>: %u bytes RGB uint8 NHWC (%dx%d)</p>"
+           "<p>Executa YuNet-N + MobileNetV2 CTC e retorna caixas e textos em JSON.</p>"
            "<p><b>GET /status</b></p></body></html>",
-           kModelName, ModelContext::kImageSize);
-  httpd_resp_set_type(req, "text/html");
+           kAppName, static_cast<unsigned>(kDetImageSize),
+           kDetInputWidth, kDetInputHeight);
+  httpd_resp_set_type(req, "text/html; charset=utf-8");
   httpd_resp_sendstr(req, body);
   return ESP_OK;
 }
@@ -671,40 +1164,42 @@ static esp_err_t predict_bin_handler(httpd_req_t *req)
 {
   InferenceResult res{};
 
-  if (req->content_len != ModelContext::kImageSize)
+  if (req->content_len != kDetImageSize)
   {
     set_error(res, "Content-Length inválido");
-    char body[512];
+    char body[256];
     build_error_json(res, body, sizeof(body));
-    httpd_resp_set_type(req, "application/json");
+    httpd_resp_set_type(req, "application/json; charset=utf-8");
     httpd_resp_sendstr(req, body);
     return ESP_OK;
   }
 
-  uint8_t *img = static_cast<uint8_t *>(
-      allocate_memory(ModelContext::kImageSize));
-  if (!img)
+  if (!app_ctx.initialized || !app_ctx.image_buffer)
   {
-    set_error(res, "Falha de memória");
-    char body[512];
+    set_error(res, "Modelos não inicializados");
+    char body[256];
     build_error_json(res, body, sizeof(body));
-    httpd_resp_set_type(req, "application/json");
+    httpd_resp_set_type(req, "application/json; charset=utf-8");
     httpd_resp_sendstr(req, body);
     return ESP_OK;
   }
 
   const int64_t t_rx0 = esp_timer_get_time();
-  int remaining = req->content_len;
+  size_t remaining = req->content_len;
   size_t off = 0;
   bool rx_ok = true;
+  int timeouts = 0;
   while (remaining > 0)
   {
-    int r = httpd_req_recv(req, reinterpret_cast<char *>(img) + off,
-                           static_cast<size_t>(remaining));
+    int r = httpd_req_recv(req, reinterpret_cast<char *>(app_ctx.image_buffer) + off, remaining);
     if (r == HTTPD_SOCK_ERR_TIMEOUT)
     {
-      rx_ok = false;
-      break;
+      if (++timeouts > 3)
+      {
+        rx_ok = false;
+        break;
+      }
+      continue;
     }
     if (r <= 0)
     {
@@ -712,91 +1207,100 @@ static esp_err_t predict_bin_handler(httpd_req_t *req)
       break;
     }
     off += static_cast<size_t>(r);
-    remaining -= r;
+    remaining -= static_cast<size_t>(r);
   }
   const int64_t rx_us = esp_timer_get_time() - t_rx0;
 
   if (!rx_ok)
   {
     set_error(res, "Falha na recepção da imagem");
-    char body[512];
+    char body[256];
     build_error_json(res, body, sizeof(body));
-    httpd_resp_set_type(req, "application/json");
+    httpd_resp_set_type(req, "application/json; charset=utf-8");
     httpd_resp_sendstr(req, body);
-    free(img);
     return ESP_OK;
   }
 
   printf("RX ok em %lld us\n", static_cast<long long>(rx_us));
-  printf("Mem pré-inferência | heap: %u | psram: %u | internal: %u\n",
-         static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_8BIT)),
-         static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_SPIRAM)),
-         static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_INTERNAL)));
-
-  const int64_t t_inf0 = esp_timer_get_time();
-  res = run_inference(img);
-  printf("Processamento completo em %lld ms\n",
-         static_cast<long long>((esp_timer_get_time() - t_inf0) / 1000));
-  printf("Tempos | cópia: %lldus | inferência: %.6f s | pós: %lldus | total: %lldus\n",
-         static_cast<long long>(res.input_copy_us),
-         static_cast<double>(res.inference_us) / 1000000.0,
-         static_cast<long long>(res.postprocess_us),
-         static_cast<long long>(res.total_processing_us));
-  printf("Hashes FNV-1a | input: %08x | cls: %08x | bbox: %08x | obj: %08x\n",
-         static_cast<unsigned>(res.input_hash),
-         static_cast<unsigned>(res.cls_hash),
-         static_cast<unsigned>(res.bbox_hash),
-         static_cast<unsigned>(res.obj_hash));
-  printf("Mem pós-inferência | heap: %u | psram: %u | internal: %u\n",
-         static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_8BIT)),
-         static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_SPIRAM)),
-         static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_INTERNAL)));
-
-  free(img);
+  res = run_ocr_pipeline(app_ctx.image_buffer);
+  printf("OCR %s | det=%u | det_inf=%.3fs | rec_inf=%.3fs | total=%.3fs | psram_free=%u\n",
+         res.success ? "OK" : "ERRO",
+         static_cast<unsigned>(res.detections_count),
+         static_cast<double>(res.det_inference_us) / 1000000.0,
+         static_cast<double>(res.rec_inference_us) / 1000000.0,
+         static_cast<double>(res.total_processing_us) / 1000000.0,
+         static_cast<unsigned>(res.psram_after));
 
   if (!res.success)
   {
-    char body[512];
+    char body[256];
     build_error_json(res, body, sizeof(body));
-    httpd_resp_set_type(req, "application/json");
+    httpd_resp_set_type(req, "application/json; charset=utf-8");
     httpd_resp_sendstr(req, body);
     return ESP_OK;
   }
 
-  char body[1024];
-  snprintf(body, sizeof(body),
-           "{\"success\":true,\"input_width\":320,\"input_height\":320,\"num_detections\":%u,"
+  snprintf(g_chunk_buf, sizeof(g_chunk_buf),
+           "{\"success\":true,\"input_width\":%d,\"input_height\":%d,\"num_detections\":%u,"
            "\"input_fnv1a\":\"%08x\",\"cls_fnv1a\":\"%08x\",\"bbox_fnv1a\":\"%08x\",\"obj_fnv1a\":\"%08x\","
-           "\"receive_us\":%lld,\"input_copy_us\":%lld,\"inference_us\":%lld,"
-           "\"postprocess_us\":%lld,\"total_processing_us\":%lld,"
-           "\"arena_used\":%u,\"arena_capacity\":%u,\"model_bytes\":%u,"
+           "\"receive_us\":%lld,\"detector_load_us\":%lld,\"input_copy_us\":%lld,"
+           "\"detector_inference_us\":%lld,\"detector_postprocess_us\":%lld,"
+           "\"recognizer_load_us\":%lld,\"recognizer_inference_us\":%lld,"
+           "\"total_processing_us\":%lld,"
+           "\"detector_arena_used\":%u,\"detector_arena_capacity\":%u,"
+           "\"recognizer_arena_used\":%u,\"recognizer_arena_capacity\":%u,"
+           "\"detector_model_bytes\":%u,\"recognizer_model_bytes\":%u,"
            "\"internal_free\":%u,\"psram_free\":%u,\"detections\":[",
-           (unsigned)res.detections_count,
-           (unsigned)res.input_hash, (unsigned)res.cls_hash,
-           (unsigned)res.bbox_hash, (unsigned)res.obj_hash,
-           (long long)rx_us, (long long)res.input_copy_us,
-           (long long)res.inference_us, (long long)res.postprocess_us,
-           (long long)res.total_processing_us,
-           (unsigned)model_ctx.interpreter->arena_used_bytes(),
-           (unsigned)ModelContext::kTensorArenaSize, (unsigned)model_ctx.model_bytes,
-           (unsigned)res.internal_after, (unsigned)res.psram_after);
-  httpd_resp_set_type(req, "application/json");
-  esp_err_t status = httpd_resp_sendstr_chunk(req, body);
+           kDetInputWidth, kDetInputHeight,
+           static_cast<unsigned>(res.detections_count),
+           static_cast<unsigned>(res.input_hash),
+           static_cast<unsigned>(res.cls_hash),
+           static_cast<unsigned>(res.bbox_hash),
+           static_cast<unsigned>(res.obj_hash),
+           static_cast<long long>(rx_us),
+           static_cast<long long>(res.det_load_us),
+           static_cast<long long>(res.input_copy_us),
+           static_cast<long long>(res.det_inference_us),
+           static_cast<long long>(res.det_postprocess_us),
+           static_cast<long long>(res.rec_load_us),
+           static_cast<long long>(res.rec_inference_us),
+           static_cast<long long>(res.total_processing_us),
+           static_cast<unsigned>(res.det_arena_used),
+           static_cast<unsigned>(kDetArenaSize),
+           static_cast<unsigned>(res.rec_arena_used),
+           static_cast<unsigned>(kRecArenaSize),
+           static_cast<unsigned>(app_ctx.det_model_bytes),
+           static_cast<unsigned>(app_ctx.rec_model_bytes),
+           static_cast<unsigned>(res.internal_after),
+           static_cast<unsigned>(res.psram_after));
+
+  httpd_resp_set_type(req, "application/json; charset=utf-8");
+  esp_err_t status = httpd_resp_sendstr_chunk(req, g_chunk_buf);
   if (status != ESP_OK)
+  {
     return status;
+  }
+
   for (size_t i = 0; i < res.detections_count; ++i)
   {
-    const Detection &box = model_ctx.detections[i];
-    snprintf(body, sizeof(body),
-             "%s{\"x1\":%.4f,\"y1\":%.4f,\"x2\":%.4f,\"y2\":%.4f,\"score\":%.6f}",
-             i ? "," : "", box.x1, box.y1, box.x2, box.y2, box.score);
-    status = httpd_resp_sendstr_chunk(req, body);
+    const Detection &box = app_ctx.detections[i];
+    const char *word = app_ctx.word_texts + i * kMaxWordBytes;
+    escape_json_string(word, g_escaped_text, sizeof(g_escaped_text));
+    snprintf(g_chunk_buf, sizeof(g_chunk_buf),
+             "%s{\"x1\":%.4f,\"y1\":%.4f,\"x2\":%.4f,\"y2\":%.4f,\"score\":%.6f,\"text\":\"%s\"}",
+             i ? "," : "", box.x1, box.y1, box.x2, box.y2, box.score, g_escaped_text);
+    status = httpd_resp_sendstr_chunk(req, g_chunk_buf);
     if (status != ESP_OK)
+    {
       return status;
+    }
   }
+
   status = httpd_resp_sendstr_chunk(req, "]}");
   if (status != ESP_OK)
+  {
     return status;
+  }
   return httpd_resp_send_chunk(req, nullptr, 0);
 }
 
@@ -807,6 +1311,8 @@ static void start_server()
   cfg.stack_size = 16384;
   cfg.max_uri_handlers = 8;
   cfg.max_resp_headers = 32;
+  cfg.recv_wait_timeout = 30;
+  cfg.send_wait_timeout = 30;
 
   httpd_handle_t server = NULL;
   if (httpd_start(&server, &cfg) != ESP_OK)
@@ -840,15 +1346,10 @@ static void start_server()
 static void init_littlefs()
 {
   printf("=== Montando LittleFS ===\n");
-  esp_vfs_littlefs_conf_t conf = {
-      .base_path = kMountPath,
-      .partition_label = "littlefs",
-      .partition = NULL,
-      .format_if_mount_failed = true,
-      .read_only = false,
-      .dont_mount = false,
-      .grow_on_mount = false,
-  };
+  esp_vfs_littlefs_conf_t conf = {};
+  conf.base_path = kMountPath;
+  conf.partition_label = "littlefs";
+  conf.format_if_mount_failed = true;
 
   esp_err_t ret = esp_vfs_littlefs_register(&conf);
   if (ret != ESP_OK)
@@ -878,39 +1379,20 @@ extern "C" void app_main()
 
   s_wifi_event_group = xEventGroupCreate();
 
-  printf("\n=== %s TensorFlow Lite WiFi API (ESP-IDF) ===\n", kModelName);
-  printf("Free heap inicial: %u bytes\n",
-         static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_8BIT)));
-  printf("PSRAM disponível: %u bytes\n",
-         static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_SPIRAM)));
+  printf("\n=== %s TensorFlow Lite WiFi API (ESP-IDF) ===\n", kAppName);
   print_mem_telemetry();
 
   init_littlefs();
-
   connect_wifi();
 
-  const size_t internal_before_model =
-      heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
-  const size_t psram_before_model =
-      heap_caps_get_free_size(MALLOC_CAP_SPIRAM);
-
-  if (!initialize_model_ctx())
+  if (!initialize_app())
   {
-    printf("Falha na inicialização do modelo! Parando.\n");
+    printf("Falha na inicialização dos modelos! Parando.\n");
     while (true)
     {
       vTaskDelay(pdMS_TO_TICKS(1000));
     }
   }
-
-  const size_t internal_after_model =
-      heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
-  const size_t psram_after_model =
-      heap_caps_get_free_size(MALLOC_CAP_SPIRAM);
-  print_model_memory_report(internal_before_model,
-                            internal_after_model,
-                            psram_before_model,
-                            psram_after_model);
 
   start_server();
 }
