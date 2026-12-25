@@ -42,3 +42,4 @@ val_detections_threshold_*.png
 Thumbs.db
 .vscode/
 .idea/
+build
