@@ -1,0 +1,29 @@
+diff --git a/tensorflow/lite/micro/kernels/esp_nn/conv.cc b/tensorflow/lite/micro/kernels/esp_nn/conv.cc
+index 84dc20a..44da7d0 100644
+--- a/tensorflow/lite/micro/kernels/esp_nn/conv.cc
++++ b/tensorflow/lite/micro/kernels/esp_nn/conv.cc
+@@ -183,10 +183,13 @@ inline void EvalQuantizedPerChannel(
+     TfLiteEvalTensor* output) {
+   const int dilation_width_factor = params.dilation_width_factor;
+   const int dilation_height_factor = params.dilation_height_factor;
++  RuntimeShape filter_shape = tflite::micro::GetTensorShape(filter);
++  const int filter_height = filter_shape.Dims(1);
++  const int filter_width = filter_shape.Dims(2);
+ 
+-  if (dilation_width_factor == 1 && dilation_height_factor == 1) {
++  if ((dilation_width_factor == 1 && dilation_height_factor == 1) ||
++      (filter_height == 1 && filter_width == 1)) {
+     // Get parameters.
+-    RuntimeShape filter_shape = tflite::micro::GetTensorShape(filter);
+     RuntimeShape input_shape = tflite::micro::GetTensorShape(input);
+     RuntimeShape output_shape = tflite::micro::GetTensorShape(output);
+     RuntimeShape bias_shape = tflite::micro::GetTensorShape(bias);
+@@ -203,8 +206,6 @@ inline void EvalQuantizedPerChannel(
+ 
+     const int input_height = input_shape.Dims(1);
+     const int input_width = input_shape.Dims(2);
+-    const int filter_height = filter_shape.Dims(1);
+-    const int filter_width = filter_shape.Dims(2);
+     const int output_height = output_shape.Dims(1);
+     const int output_width = output_shape.Dims(2);
+ 

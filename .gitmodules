@@ -1,0 +1,9 @@
+[submodule "firmware/components/tflite-lib"]
+	path = firmware/components/tflite-lib
+	url = https://github.com/espressif/esp-tflite-micro.git
+[submodule "firmware/components/esp-nn"]
+	path = firmware/components/esp-nn
+	url = https://github.com/espressif/esp-nn.git
+[submodule "firmware/components/esp_littlefs"]
+	path = firmware/components/esp_littlefs
+	url = https://github.com/joltwallet/esp_littlefs.git

@@ -1,0 +1,13 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 9c5cdb2..7c98236 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -84,7 +84,7 @@ set(lib_srcs
+           "${tfmicro_kernels_dir}/internal/quantization_util.cc"
+           "${tfmicro_kernels_dir}/internal/tensor_ctypes.cc")
+ 
+-set(priv_req)
++set(priv_req esp-nn)
+ 
+ # include component requirements which were introduced after IDF version 4.1
+ if("${IDF_VERSION_MAJOR}.${IDF_VERSION_MINOR}" VERSION_GREATER "4.1")

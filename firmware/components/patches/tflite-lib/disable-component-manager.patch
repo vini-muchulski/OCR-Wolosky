@@ -1,0 +1,25 @@
+diff --git a/idf_component.yml b/idf_component.yml
+deleted file mode 100644
+index 1488467..0000000
+--- a/idf_component.yml
++++ /dev/null
+@@ -1,19 +0,0 @@
+-version: "1.4.4"
+-description: TensorFlow Lite Micro component for ESP-IDF
+-url: https://github.com/espressif/esp-tflite-micro
+-repository: https://github.com/espressif/esp-tflite-micro.git
+-issues: https://github.com/espressif/esp-tflite-micro/issues
+-documentation: https://github.com/espressif/esp-tflite-micro#readme
+-
+-dependencies:
+-  idf:
+-    version: ">=5.1"
+-  espressif/esp-nn:
+-    # ^1.5.0: any 1.x from 1.5.0 on. 2.x changes the API and needs a
+-    # deliberate move to ^2.0.0.
+-    version: "^1.5.0"
+-files:
+-  exclude:
+-    - scripts
+-    - .gitlab-ci.yml
+-    - .github

@@ -1,0 +1,158 @@
+diff --git a/tensorflow/lite/micro/micro_allocator.cc b/tensorflow/lite/micro/micro_allocator.cc
+index 0bb266e..83257c8 100644
+--- a/tensorflow/lite/micro/micro_allocator.cc
++++ b/tensorflow/lite/micro/micro_allocator.cc
+@@ -193,30 +193,25 @@ namespace internal {
+ // return nullptr if no buffer is found.
+ void* GetFlatbufferTensorBuffer(
+     const tflite::Tensor& flatbuffer_tensor,
+-    const flatbuffers::Vector<flatbuffers::Offset<Buffer>>* buffers) {
+-  // We need to figure out where the actual contents of this tensor are stored
+-  // in memory. We'll check to see if there's a serialized buffer (pretty much
+-  // the same as a constant op in TensorFlow) associated with this tensor first,
+-  // and if there is update the runtime structure to point to its location in
+-  // memory.
+-  // First see if there's any buffer information in the serialized tensor.
+-  // TODO(b/170379532): Add better unit tests to validate flatbuffer values.
++    const flatbuffers::Vector<flatbuffers::Offset<Buffer>>* buffers,
++    const uint8_t* model_base = nullptr, size_t model_bytes = 0) {
+   void* out_buffer = nullptr;
+   if (auto* buffer = (*buffers)[flatbuffer_tensor.buffer()]) {
+-    // If we've found a buffer, does it have any data?
+     if (auto* array = buffer->data()) {
+-      // If it has any data, is the data size larger than zero?
+       if (array->size()) {
+-        // We've found a buffer with valid data, so update the runtime tensor
+-        // data structure to point to it.
+         out_buffer = const_cast<void*>(static_cast<const void*>(array->data()));
+       }
++    } else if (model_base != nullptr && buffer->size() > 0 &&
++               buffer->offset() > 0) {
++      const uint64_t offset = buffer->offset();
++      const uint64_t size = buffer->size();
++      if (model_bytes == 0 ||
++          (offset <= static_cast<uint64_t>(model_bytes) &&
++           size <= static_cast<uint64_t>(model_bytes) - offset)) {
++        out_buffer = const_cast<void*>(
++            static_cast<const void*>(model_base + static_cast<size_t>(offset)));
++      }
+     }
+-    // TODO(petewarden): It's not clear in what circumstances we could have a
+-    // buffer in the serialized tensor, but it doesn't have any data in it. Is
+-    // that a validly-generated file, and if so what does it mean, or is it an
+-    // error condition? It would be good to tighten up the specification to make
+-    // it less ambiguous.
+   }
+   return out_buffer;
+ }
+@@ -226,18 +221,16 @@ TfLiteStatus InitializeTfLiteTensorFromFlatbuffer(
+     INonPersistentBufferAllocator* non_persistent_buffer_allocator,
+     bool allocate_temp, const tflite::Tensor& flatbuffer_tensor,
+     const flatbuffers::Vector<flatbuffers::Offset<Buffer>>* buffers,
+-    TfLiteTensor* result) {
++    TfLiteTensor* result, const uint8_t* model_base, size_t model_bytes) {
+   TFLITE_DCHECK(result != nullptr);
+ 
+   *result = {};
+-  // Make sure the serialized type is one we know how to deal with, and convert
+-  // it from a flatbuffer enum into a constant used by the kernel C API.
+   TF_LITE_ENSURE_STATUS(
+       tflite::ConvertTensorType(flatbuffer_tensor.type(), &result->type));
+-  // Make sure we remember if the serialized tensor is designated as a variable.
+   result->is_variable = flatbuffer_tensor.is_variable();
+ 
+-  result->data.data = GetFlatbufferTensorBuffer(flatbuffer_tensor, buffers);
++  result->data.data = GetFlatbufferTensorBuffer(flatbuffer_tensor, buffers,
++                                                model_base, model_bytes);
+ 
+   // TODO(petewarden): Some of these paths aren't getting enough testing
+   // coverage, so we should figure out some tests that exercise them.
+@@ -344,14 +337,14 @@ TfLiteStatus InitializeTfLiteTensorFromFlatbuffer(
+ TfLiteStatus InitializeTfLiteEvalTensorFromFlatbuffer(
+     const tflite::Tensor& flatbuffer_tensor,
+     const flatbuffers::Vector<flatbuffers::Offset<Buffer>>* buffers,
+-    TfLiteEvalTensor* result) {
++    TfLiteEvalTensor* result, const uint8_t* model_base = nullptr,
++    size_t model_bytes = 0) {
+   *result = {};
+-  // Make sure the serialized type is one we know how to deal with, and convert
+-  // it from a flatbuffer enum into a constant used by the kernel C API.
+   TF_LITE_ENSURE_STATUS(
+       tflite::ConvertTensorType(flatbuffer_tensor.type(), &result->type));
+ 
+-  result->data.data = GetFlatbufferTensorBuffer(flatbuffer_tensor, buffers);
++  result->data.data = GetFlatbufferTensorBuffer(flatbuffer_tensor, buffers,
++                                                model_base, model_bytes);
+ 
+   if (flatbuffer_tensor.shape() == nullptr) {
+     // flatbuffer_tensor.shape() can return a nullptr in the case of a scalar
+@@ -1056,7 +1049,8 @@ TfLiteStatus MicroAllocator::AllocateTfLiteEvalTensors(
+ 
+     for (size_t i = 0; i < alloc_count; ++i) {
+       TfLiteStatus status = internal::InitializeTfLiteEvalTensorFromFlatbuffer(
+-          *subgraph->tensors()->Get(i), model->buffers(), &tensors[i]);
++          *subgraph->tensors()->Get(i), model->buffers(), &tensors[i],
++          model_base_, model_bytes_);
+       if (status != kTfLiteOk) {
+         MicroPrintf("Failed to initialize tensor %d", i);
+         return kTfLiteError;
+@@ -1110,7 +1104,7 @@ TfLiteStatus MicroAllocator::PopulateTfLiteTensorFromFlatbuffer(
+       persistent_buffer_allocator_, non_persistent_buffer_allocator_,
+       allocate_temp,
+       *model->subgraphs()->Get(subgraph_idx)->tensors()->Get(tensor_index),
+-      model->buffers(), tensor);
++      model->buffers(), tensor, model_base_, model_bytes_);
+ }
+ 
+ TfLiteStatus MicroAllocator::CommitStaticMemoryPlan(
+diff --git a/tensorflow/lite/micro/micro_allocator.h b/tensorflow/lite/micro/micro_allocator.h
+index 0caf32a..1ae7b38 100644
+--- a/tensorflow/lite/micro/micro_allocator.h
++++ b/tensorflow/lite/micro/micro_allocator.h
+@@ -47,7 +47,8 @@ TfLiteStatus InitializeTfLiteTensorFromFlatbuffer(
+     INonPersistentBufferAllocator* non_persistent_buffer_allocator,
+     bool allocate_temp, const tflite::Tensor& flatbuffer_tensor,
+     const flatbuffers::Vector<flatbuffers::Offset<Buffer>>* buffers,
+-    TfLiteTensor* result);
++    TfLiteTensor* result, const uint8_t* model_base = nullptr,
++    size_t model_bytes = 0);
+ 
+ // Holds placeholder information for a scratch buffer request from a kernel.
+ // This struct is only used during the model prepare stage. Each request from a
+@@ -133,6 +134,11 @@ class MicroAllocator {
+   // Note: Please use alignas(16) to make sure tensor_arena is 16
+   // bytes aligned, otherwise some head room will be wasted.
+   // TODO(b/157615197): Cleanup constructor + factory usage.
++  void SetModelBuffer(const void* model_buffer, size_t model_bytes) {
++    model_base_ = static_cast<const uint8_t*>(model_buffer);
++    model_bytes_ = model_bytes;
++  }
++
+   static MicroAllocator* Create(
+       uint8_t* tensor_arena, size_t arena_size,
+       MemoryPlannerType memory_planner_type = MemoryPlannerType::kGreedy);
+@@ -360,6 +366,9 @@ class MicroAllocator {
+   // to ensure that multi-tenant allocations can share the head for buffers.
+   size_t max_head_buffer_usage_ = 0;
+ 
++  const uint8_t* model_base_ = nullptr;
++  size_t model_bytes_ = 0;
++
+   TF_LITE_REMOVE_VIRTUAL_DELETE
+ };
+ 
+diff --git a/tensorflow/lite/micro/micro_interpreter.h b/tensorflow/lite/micro/micro_interpreter.h
+index fc32ba1..b1a172b 100644
+--- a/tensorflow/lite/micro/micro_interpreter.h
++++ b/tensorflow/lite/micro/micro_interpreter.h
+@@ -72,6 +72,10 @@ class MicroInterpreter {
+ 
+   // Runs through the model and allocates all necessary input, output and
+   // intermediate tensors.
++  void SetModelBuffer(const void* model_buffer, size_t model_bytes) {
++    allocator_.SetModelBuffer(model_buffer, model_bytes);
++  }
++
+   TfLiteStatus AllocateTensors();
+ 
+   // In order to support partial graph runs for strided models, this can return
