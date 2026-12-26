@@ -1,0 +1,5 @@
+uv run --with ai-edge-litert --with numpy --with pillow --with matplotlib \
+  teste_inferencia_tflite/teste_inferencia_tflite.py \
+  --images teste_inferencia_tflite/imgs \
+  --recognizer tensorflow_ocr/dgx/TF_ocr_wolosky_textocr_facebook_v4_dgx/weights/ocr_recognizer_int8.tflite \
+  --config tensorflow_ocr/dgx/TF_ocr_wolosky_textocr_facebook_v4_dgx/weights/ocr_config.json
