@@ -21,13 +21,16 @@ O projeto implementa um pipeline de **OCR em dois estágios** (treinados separad
 | `ocr_Yunet/ocr_Yunet_v1_dgx/` | PyTorch | Detector YuNet-N na DGX (`mAP@50 = 0,4457`, usa `YuNet_n_detect_utils.py` anterior) | Concluído |
 | `teste_inferencia_torch/` | PyTorch | Inferência isolada e pipeline integrado (`yunet_det_recog_mobilenet.ipynb`) | Concluído |
 | `teste_inferencia_tflite/` | TFLite/NumPy | Pipeline integrado Full INT8/FP32 (`teste_inferencia_tflite.py`) + auditoria Full INT8 (ESP32-S3) | Concluído |
-| `tensorflow_ocr/TF_Yunet_OCR_v1/` | TensorFlow | Teste local do detector (interrompido) | Interrompido |
-| `tensorflow_ocr/TF_Yunet_OCR_v2_dgx/` | TensorFlow/TFLite | Detector na DGX (`mAP@50 = 0,4428`) + `yunet_n_detector_{fp32,int8}.tflite` validados | Concluído |
-| `tensorflow_ocr/TF_ocr_wolosky_textocr_facebook_v1/` | TensorFlow/TFLite | Treino otimizado local (épocas 1–5, `B=64`, `mixed_bfloat16`, 35,24% CER val) + `checks/check_tflite_parity.py` | Concluído |
-| `tensorflow_ocr/TF_ocr_wolosky_textocr_facebook_v1.1/` | TensorFlow/TFLite | Continuação (+5 épocas, total 10, `float32 + TF32`, `LR=6e-4`): Keras/TFLite FP32 idênticos (`33,23% CER` / `47,90% acc`), INT8 `39,39% CER` | Concluído |
-| `tensorflow_ocr/TF_ocr_wolosky_textocr_facebook_v1.2/` | TensorFlow/TFLite | Continuação (épocas 11–15, `float32 + TF32`): `32,78% CER` / `48,43% acc` + TFLite FP32/INT8 | Concluído |
-| `tensorflow_ocr/TF_ocr_wolosky_textocr_facebook_v2_dgx/` | TensorFlow/TFLite | Notebook de treino longo + exportação TFLite na DGX (migrar otimizações da `v1.1` em `float32` + TF32) | Pendente de execução |
-| `firmware/` | ESP-IDF / C++ / TFLM | Firmware ESP32-S3 N16R8 Full INT8 (YuNet-N `640×640` + MobileNetV2 CTC `48×1352`, TFLM `v1.4.4`, ESP-NN dual-core, submódulos + `apply_patches.sh`) | Validado em hardware |
+| `tensorflow_ocr/local/TF_Yunet_OCR_v1/` | TensorFlow | Teste local do detector (interrompido) | Interrompido |
+| `tensorflow_ocr/dgx/TF_Yunet_OCR_v2_dgx/` | TensorFlow/TFLite | Detector na DGX (`mAP@50 = 0,4428`) + `yunet_n_detector_{fp32,int8}.tflite` validados | Concluído |
+| `tensorflow_ocr/local/TF_ocr_wolosky_textocr_facebook_v1/` | TensorFlow/TFLite | Treino otimizado local (épocas 1–5, `B=64`, `mixed_bfloat16`, 35,24% CER val) + `checks/check_tflite_parity.py` | Concluído |
+| `tensorflow_ocr/local/TF_ocr_wolosky_textocr_facebook_v1.1/` | TensorFlow/TFLite | Continuação (+5 épocas, total 10, `float32 + TF32`, `LR=6e-4`): FP32 `33,23% CER` / `47,90% acc`, INT8 `39,39% CER` | Concluído |
+| `tensorflow_ocr/local/TF_ocr_wolosky_textocr_facebook_v1.2/` | TensorFlow/TFLite | Continuação (épocas 11–15, `float32 + TF32`): FP32 `32,78% CER` / `48,43% acc`, INT8 **`38,55% CER` / `40,99% acc`** (melhor INT8 atual, em uso no ESP32-S3 e `teste_inferencia_tflite/`) | Concluído |
+| `tensorflow_ocr/dgx/TF_ocr_wolosky_textocr_facebook_v2_dgx/` | TensorFlow/TFLite | Treino H100 encerrado por ES na ép. 12 durante warmup de 30% (`LR=2e-3`); melhor ép. 8 (`43,28% CER`) | Concluído (descartado) |
+| `tensorflow_ocr/dgx/TF_ocr_wolosky_textocr_facebook_v3_dgx/` | TensorFlow/TFLite | 40 épocas H100 (`LR=1e-3`, warmup 10% + guarda ES): FP32 `29,75% CER` / `51,88% acc`; INT8 `41,91% CER` (logits `[-715,5, 0,0]`, `zp=127`) | Concluído |
+| `tensorflow_ocr/dgx/TF_ocr_wolosky_textocr_facebook_v3.1_dgx_qat/` | TensorFlow/TFLite | +5 épocas QAT nativo Keras 3 + `LOGIT_L2=1e-4`: melhor FP32 (`29,61% CER` / `52,00% acc`), QAT sim `30,12% CER`, INT8 `39,01% CER` / `37,28% acc` | Concluído |
+| `tensorflow_ocr/dgx/TF_ocr_wolosky_textocr_facebook_v4_dgx/` | TensorFlow/TFLite | MobileNetV2 `α=1.0` truncada em `block_12_add` (`s=16`), `48×384` (`24` steps), vocabulário enxuto ASCII+PT-BR, `ReLU6`, `LOGIT_L2=1e-4`, `B=128` | Pendente de execução |
+| `firmware/` | ESP-IDF / C++ / TFLM | Firmware ESP32-S3 N16R8 Full INT8 (YuNet-N `640×640` + MobileNetV2 CTC `48×1352`, TFLM `v1.4.4`, ESP-NN dual-core, buffers PSRAM pré-alocados no boot, submódulos + `apply_patches.sh`) | Validado em hardware |
 
 ## Contratos de arquitetura e pré-processamento
 
@@ -54,23 +57,26 @@ O projeto implementa um pipeline de **OCR em dois estágios** (treinados separad
 ## Pontos de atenção e armadilhas conhecidas
 
 1. **Caminhos absolutos de contêiner nos notebooks:** os notebooks de treino contêm caminhos de ambiente Docker/DGX (`/home/jovyan/work/...` ou `/home/jovyan/privado/wolosky_notebooks/...`). Ao editar ou rodar localmente, valide `PATH` / `DATASET_ROOT` sem sobrescrever acidentalmente caminhos de DGX se não solicitado.
-2. **Cópias duplicadas dos módulos `YuNet_n_*.py`:** existem cópias locais em `ocr_Yunet/ocr_Yunet_v0_local/`, `ocr_Yunet/ocr_Yunet_v1_dgx/`, `teste_inferencia_torch/yunet_utils/`, `tensorflow_ocr/TF_Yunet_OCR_v1/` e `tensorflow_ocr/TF_Yunet_OCR_v2_dgx/`.
+2. **Cópias duplicadas dos módulos `YuNet_n_*.py`:** existem cópias locais em `ocr_Yunet/ocr_Yunet_v0_local/`, `ocr_Yunet/ocr_Yunet_v1_dgx/`, `teste_inferencia_torch/yunet_utils/`, `tensorflow_ocr/local/TF_Yunet_OCR_v1/` e `tensorflow_ocr/dgx/TF_Yunet_OCR_v2_dgx/`.
    - As cópias PyTorch em `ocr_Yunet_v0_local/` e `teste_inferencia_torch/yunet_utils/` são idênticas; `ocr_Yunet_v1_dgx/YuNet_n_detect_utils.py` usa uma versão anterior do cálculo de mAP (por isso `val_map` ficou `0.0000` em `ocr_Yunet_v1_dgx/metrics.csv`).
    - As cópias TensorFlow em `TF_Yunet_OCR_v1/` e `TF_Yunet_OCR_v2_dgx/` são idênticas.
    - Ao corrigir bugs nesses arquivos, verifique quais cópias precisam ser sincronizadas.
 3. **Fallback de diretório em `teste_inferencia_torch/yunet_inference.ipynb`:** a célula 0 ainda usa `NOTEBOOK_DIR / "teste_inferencia"` como fallback quando executado fora da pasta `teste_inferencia_torch/` (enquanto `yunet_det_recog_mobilenet.ipynb` já usa `"teste_inferencia_torch"`).
 4. **Política de versionamento (`.gitignore`):**
    - **Nunca** adicione ao Git os dados em `dataset-text-ocr/textocr_official_facebook/` ou `textocr_yolo_labels/` (~16 GB), logs `runs/`, `.ipynb_checkpoints/`, checkpoints redundantes (`last_ocr.pt` etc.) ou `val_detections_threshold_*.png` (~15 MB cada).
-   - Mantenha versionados apenas os pesos essenciais de inferência (`teste_inferencia_torch/weights/*.pt`), o peso final do detector TF (`tensorflow_ocr/TF_Yunet_OCR_v2_dgx/best_yunet_n_detector.weights.h5`) e os modelos `.tflite`.
+   - Mantenha versionados apenas os pesos essenciais de inferência (`teste_inferencia_torch/weights/*.pt`), o peso final do detector TF (`tensorflow_ocr/dgx/TF_Yunet_OCR_v2_dgx/best_yunet_n_detector.weights.h5`) e os modelos `.tflite`.
 5. **Tamanho de notebooks:** alguns notebooks de detecção possuem 14–17 MB por causa de gráficos PNG embutidos nas saídas. Evite gerar novas saídas de alta resolução desnecessárias ao editar notebooks existentes.
 6. **Dependência de avaliação mAP:** o cálculo de mAP na v0 (PyTorch) e em TensorFlow exige `faster-coco-eval` instalado (não faz fallback silencioso).
 7. **Imagens CMYK no TextOCR:** `dataset-text-ocr/textocr_official_facebook/train_images/` contém **44 JPEGs em modo CMYK** (além de 238 em escala de cinza `L`). Não usar `tf.io.decode_jpeg(..., channels=3)` diretamente sem fallback — use `PIL.Image.open(...).convert("RGB")` (o `make_loader` agrupado por imagem em `TF_ocr_wolosky_textocr_facebook_v1` já resolve isso decodificando cada JPEG 1× por época em ~10.700 recortes/s).
 8. **Divergência `mixed_bfloat16 → float32` na MobileNetV2 (Keras 3 / TF 2.18):** validado por `checks/check_tflite_parity.py` (`v1`) e confirmado na prática na `v1.1` — treinar a MobileNetV2 (53 camadas de `BatchNorm`) em `mixed_bfloat16` gera desvio forte nos logits ao exportar para `float32` / `TFLite FP32` (`Loss 1,45 → 5,91`), enquanto treinar em **`float32` + TF32** (`v1.1`) atingiu paridade exata (`Loss 1,3959` vs `1,3958`, `CER 33,23%` vs `33,23%`) e foi até ligeiramente mais rápido na RTX 3090 (~24,5 min/época). Para modelos destinados a **TFLite FP32/INT8**, sempre use **`float32` + TF32**.
-9. **Keras 3 `dtype` e `tf.lite.Interpreter`:** no TF 2.18 / Keras 3, `KerasTensor.dtype` já é `str` (não usar `.dtype.name`); para carregar o interpretador TFLite via TensorFlow, use `import tensorflow as tf; tf.lite.Interpreter` (e não `__import__("tensorflow.lite")`).
+9. **Keras 3 `dtype`, `tf.lite.Interpreter` e `tfmot`:** no TF 2.18 / Keras 3, `KerasTensor.dtype` já é `str` (não usar `.dtype.name`); carregue o interpretador via `import tensorflow as tf; tf.lite.Interpreter`; `tensorflow-model-optimization` (`tfmot`) **não suporta Keras 3** (usar wrappers STE nativos como em `v3.1_dgx_qat`).
+10. **Avaliação TFLite na DGX (NUMA / XNNPACK):** nunca passar `num_threads=os.cpu_count()` (128–256 vCPUs) em um único `tf.lite.Interpreter` batch=1 — causa contenção NUMA severa (~116 s/batch). Use `ThreadPoolExecutor` (`8–16` workers) com um `Interpreter(num_threads=1)` por thread via `threading.local()`.
+11. **Explosão de logits no PTQ INT8 (902 classes):** treinos longos sem `LOGIT_L2` com 902 classes derrubam os logits das classes raras até `-715` (`scale = 2,81`, `zp = 127`), empatando classes competitivas no teto `127` (`blank_index = 0` no `argmax`). A `v4_dgx` resolve isso na origem podando o vocabulário para ASCII + PT-BR, usando `ReLU6` na cabeça e `LOGIT_L2 = 1e-4` desde a época 1.
+12. **PSRAM 8 MiB no ESP32-S3 com dual-core `esp-nn`:** `esp_nn_dual_core_scratch()` aloca `~200 KiB` estaticamente na 1ª inferência. Para evitar fragmentação entre requisições, `firmware/esp32-s3-code/src/main.cpp` pré-aloca no boot `image_buffer`, `shared_arena` (`3.506.176 B`), `model_buffer` (`3.065.536 B`) e buffers de pós-processamento (zero `malloc`/`free` durante `POST /predict_bin`), com `httpd` pinado no Core 0 e `esp_nn_worker` no Core 1.
 
 ## Próximos passos conhecidos do projeto
 
-- Promover os novos `ocr_recognizer_{fp32,int8}.tflite` e `ocr_config.json` da `v1.1` (ou da futura `v2_dgx`) para `teste_inferencia_tflite/weights/`.
-- Migrar as otimizações de pipeline da `v1.1` para `tensorflow_ocr/TF_ocr_wolosky_textocr_facebook_v2_dgx/TF_ocr_wolosky_textocr_facebook_v2_dgx.ipynb` com **`float32` + TF32** (sem `mixed_bfloat16`), **15–20 épocas** (`B=64`) ou **10 épocas** (`B=32`), `CALIBRATION_SAMPLES = 1000` e `PATH` da DGX, e executar treino + exportação TFLite FP32/INT8.
-- Avaliar otimizações de modelo para reduzir latência no **ESP32-S3** (ex.: reconhecedor com `MAX_WIDTH` reduzido de `1352 → 256/320`, vocabulário de `902 → ~95` caracteres ou QAT para fechar o gap PTQ de ~6 p.p. no INT8).
-- Manter `README.md` e `AGENTS.md` atualizados quando novos experimentos forem concluídos ou novos pesos forem promovidos para inferência.
+- Executar `tensorflow_ocr/dgx/TF_ocr_wolosky_textocr_facebook_v4_dgx/TF_ocr_wolosky_textocr_facebook_v4_dgx.ipynb` na DGX e avaliar FP32 vs. Full INT8.
+- Ao promover o reconhecedor da `v4_dgx` (`48×384`, `output_stride=16`, `24` steps) para o **ESP32-S3**, atualizar `firmware/esp32-s3-code/src/main.cpp` para ler `max_width` e `output_stride` dinamicamente de `/littlefs/ocr_config.json` (e avaliar manter o reconhecedor `< 0,5 MiB` residente em PSRAM).
+- Atualizar a exceção no `.gitignore` de `!tensorflow_ocr/TF_Yunet_OCR_v2_dgx/best_yunet_n_detector.weights.h5` para `!tensorflow_ocr/dgx/TF_Yunet_OCR_v2_dgx/best_yunet_n_detector.weights.h5`.
+- Manter `README.md`, `AGENTS.md` e `firmware/docs/` sincronizados quando novos experimentos forem concluídos ou promovidos.

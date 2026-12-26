@@ -49,12 +49,17 @@ OCR-Wolosky/
 │   ├── docs/                               # quickstart, model card, HTTP API, provenance, porting guide
 │   └── esp32-s3-code/                      # firmware OCR ponta a ponta Full INT8 + cliente HTTP Python
 └── tensorflow_ocr/                         # TensorFlow/Keras + exportação TFLite
-    ├── TF_Yunet_OCR_v1/                    # teste local interrompido
-    ├── TF_Yunet_OCR_v2_dgx/                # detector treinado + TFLite FP32/INT8
-    ├── TF_ocr_wolosky_textocr_facebook_v1/ # reconhecedor (épocas 1–5, BF16, RTX 3090) + checks/
-    ├── TF_ocr_wolosky_textocr_facebook_v1.1/ # continuação (épocas 6–10, FP32+TF32) + TFLite validado
-    ├── TF_ocr_wolosky_textocr_facebook_v1.2/ # continuação (épocas 11–15, FP32+TF32, 32,78% CER)
-    └── TF_ocr_wolosky_textocr_facebook_v2_dgx/ # pronto para treino longo na DGX
+    ├── local/
+    │   ├── TF_Yunet_OCR_v1/                        # teste local interrompido
+    │   ├── TF_ocr_wolosky_textocr_facebook_v1/     # épocas 1–5 (BF16, RTX 3090) + checks/
+    │   ├── TF_ocr_wolosky_textocr_facebook_v1.1/   # épocas 6–10 (FP32+TF32) + TFLite validado
+    │   └── TF_ocr_wolosky_textocr_facebook_v1.2/   # épocas 11–15 (FP32+TF32, melhor INT8 atual: 38,55% CER)
+    └── dgx/
+        ├── TF_Yunet_OCR_v2_dgx/                    # detector treinado + TFLite FP32/INT8
+        ├── TF_ocr_wolosky_textocr_facebook_v2_dgx/ # interrompido na ép. 12 (ES durante warmup)
+        ├── TF_ocr_wolosky_textocr_facebook_v3_dgx/ # 40 épocas (FP32 29,75% CER; INT8 41,91% CER)
+        ├── TF_ocr_wolosky_textocr_facebook_v3.1_dgx_qat/ # +5 épocas QAT nativo (melhor FP32: 29,61% CER; INT8 39,01% CER)
+        └── TF_ocr_wolosky_textocr_facebook_v4_dgx/ # MobileNetV2 s16 (block_12_add), 48×384, ~120 classes (pronto p/ DGX)
 ```
 
 ## Datasets
@@ -144,32 +149,33 @@ O port em TensorFlow/Keras replica as arquiteturas YuNet-N e MobileNetV2 + CTC c
 
 ### Detector YuNet-N (Concluído)
 
-- [TF_Yunet_OCR_v1.ipynb](tensorflow_ocr/TF_Yunet_OCR_v1/TF_Yunet_OCR_v1.ipynb): teste local interrompido no início do treino.
-- [TF_Yunet_OCR_v2_dgx.ipynb](tensorflow_ocr/TF_Yunet_OCR_v2_dgx/TF_Yunet_OCR_v2_dgx.ipynb): treino completo na DGX (10 épocas, 75.622 parâmetros, `val_loss = 4,1099`), pesos salvos em [best_yunet_n_detector.weights.h5](tensorflow_ocr/TF_Yunet_OCR_v2_dgx/best_yunet_n_detector.weights.h5) e modelos TFLite exportados e validados:
+- [TF_Yunet_OCR_v1.ipynb](tensorflow_ocr/local/TF_Yunet_OCR_v1/TF_Yunet_OCR_v1.ipynb): teste local interrompido no início do treino.
+- [TF_Yunet_OCR_v2_dgx.ipynb](tensorflow_ocr/dgx/TF_Yunet_OCR_v2_dgx/TF_Yunet_OCR_v2_dgx.ipynb): treino completo na DGX (10 épocas, 75.622 parâmetros, `val_loss = 4,1099`), pesos salvos em [best_yunet_n_detector.weights.h5](tensorflow_ocr/dgx/TF_Yunet_OCR_v2_dgx/best_yunet_n_detector.weights.h5) e modelos TFLite exportados e validados:
 
 | Artefato TFLite | Tamanho | I/O | `mAP@50-95` ↑ | `mAP@50` ↑ | `mAP@75` ↑ |
 |---|---:|---|---:|---:|---:|
-| [yunet_n_detector_fp32.tflite](tensorflow_ocr/TF_Yunet_OCR_v2_dgx/yunet_n_detector_fp32.tflite) | 317,3 KiB | `float32` | 0,1744 | 0,4428 | 0,1069 |
-| [yunet_n_detector_int8.tflite](tensorflow_ocr/TF_Yunet_OCR_v2_dgx/yunet_n_detector_int8.tflite) | 165,9 KiB | `int8` | 0,1723 | 0,4395 | 0,1032 |
+| [yunet_n_detector_fp32.tflite](tensorflow_ocr/dgx/TF_Yunet_OCR_v2_dgx/yunet_n_detector_fp32.tflite) | 317,3 KiB | `float32` | 0,1744 | 0,4428 | 0,1069 |
+| [yunet_n_detector_int8.tflite](tensorflow_ocr/dgx/TF_Yunet_OCR_v2_dgx/yunet_n_detector_int8.tflite) | 165,9 KiB | `int8` | 0,1723 | 0,4395 | 0,1032 |
 
 O pós-processamento (decodificação das âncoras/grid e NMS) fica fora do grafo TFLite.
 
 ### Reconhecedor MobileNetV2 + CTC
 
-- **[TF_ocr_wolosky_textocr_facebook_v1.ipynb](tensorflow_ocr/TF_ocr_wolosky_textocr_facebook_v1/TF_ocr_wolosky_textocr_facebook_v1.ipynb) (Épocas 1–5, RTX 3090):** `BATCH_SIZE = 64`, `LR = 2e-3`, `mixed_bfloat16`, XLA autoclustering e pipeline agrupado por imagem (`uint8` + `AUTOTUNE`), 902 classes. O diagnóstico em [check_tflite_parity.py](tensorflow_ocr/TF_ocr_wolosky_textocr_facebook_v1/checks/check_tflite_parity.py) mostrou que `Keras FP32` e `TFLite FP32` têm paridade exata, mas treinar em `mixed_bfloat16` causava desvio nas 53 camadas de `BatchNorm` ao exportar para `float32`.
-- **[TF_ocr_wolosky_textocr_facebook_v1.1.ipynb](tensorflow_ocr/TF_ocr_wolosky_textocr_facebook_v1.1/TF_ocr_wolosky_textocr_facebook_v1.1.ipynb) (Épocas 6–10, RTX 3090 — Concluído):** continuação a partir do checkpoint da `v1` por +5 épocas em **`float32` + TF32** (sem `mixed_bfloat16`), `BATCH_SIZE = 64`, `LR = 6e-4` (cabeça) / `6e-5` (backbone) e `CALIBRATION_SAMPLES = 1000`, alcançando **paridade perfeita** entre Keras e TFLite FP32:
+- **[v1](tensorflow_ocr/local/TF_ocr_wolosky_textocr_facebook_v1/TF_ocr_wolosky_textocr_facebook_v1.ipynb) (Épocas 1–5, RTX 3090):** `BATCH_SIZE = 64`, `LR = 2e-3`, `mixed_bfloat16`, XLA e pipeline agrupado (`uint8`), 902 classes. [check_tflite_parity.py](tensorflow_ocr/local/TF_ocr_wolosky_textocr_facebook_v1/checks/check_tflite_parity.py) confirmou desvio nas 53 `BatchNorm` ao exportar `mixed_bfloat16 → float32`.
+- **[v1.1](tensorflow_ocr/local/TF_ocr_wolosky_textocr_facebook_v1.1/TF_ocr_wolosky_textocr_facebook_v1.1.ipynb) e [v1.2](tensorflow_ocr/local/TF_ocr_wolosky_textocr_facebook_v1.2/TF_ocr_wolosky_textocr_facebook_v1.2.ipynb) (Épocas 6–15, RTX 3090):** continuações em **`float32` + TF32** com paridade exata Keras/TFLite FP32; a **`v1.2`** é atualmente o **melhor modelo Full INT8** (`38,55% CER` / `40,99% acc`), implantado em `teste_inferencia_tflite/weights/` e `firmware/esp32-s3-code/data/`.
+- **[v2_dgx](tensorflow_ocr/dgx/TF_ocr_wolosky_textocr_facebook_v2_dgx/TF_ocr_wolosky_textocr_facebook_v2_dgx.ipynb) (H100):** `EPOCHS = 40`, `PATIENCE_ES = 4`, `LR = 2e-3`, warmup 30% (12 épocas) — interrompido pelo early stopping na época 12 antes do cosine decay (melhor época 8: `43,28% CER`).
+- **[v3_dgx](tensorflow_ocr/dgx/TF_ocr_wolosky_textocr_facebook_v3_dgx/TF_ocr_wolosky_textocr_facebook_v3_dgx.ipynb) (H100, 40 épocas):** `BASE_LR = 5e-4` (`LR = 1e-3`), warmup 10% com guarda no early stopping. Atingiu `29,75% CER` / `51,88% acc` em FP32 (paridade exata), mas o INT8 degradou (`41,91% CER`) por overconfidence na `head_conv_2` (`range = [-715,5, 0,0]`, `scale = 2,81`, `zp = 127`).
+- **[v3.1_dgx_qat](tensorflow_ocr/dgx/TF_ocr_wolosky_textocr_facebook_v3.1_dgx_qat/TF_ocr_wolosky_textocr_facebook_v3.1_dgx_qat.ipynb) (H100, +5 épocas QAT nativo Keras 3):** fine-tuning com FakeQuant 8-bit STE + `LOGIT_L2 = 1e-4` a partir do checkpoint da `v3_dgx`. Gerou o **melhor FP32** (`29,61% CER` / `52,00% acc`) e cortou o range dos logits pela metade (`[-363,5, 0,0]`, INT8 `39,01% CER` / `37,28% acc`).
+- **[v4_dgx](tensorflow_ocr/dgx/TF_ocr_wolosky_textocr_facebook_v4_dgx/TF_ocr_wolosky_textocr_facebook_v4_dgx.ipynb) (Pendente de execução na DGX):** arquitetura redesenhada para **Full INT8 no ESP32-S3** — `MobileNetV2 α=1.0` truncada em `block_12_add` (`output_stride = 16`), entrada `48×384` (`24` steps CTC), vocabulário enxuto (ASCII + PT-BR), `ReLU6` na cabeça, `LOGIT_L2 = 1e-4`, `B = 128`, `CALIBRATION_SAMPLES = 2000`.
 
-| Experimento / Modelo | Tamanho | Loss | CER ↓ | Acerto exato ↑ |
-|---|---:|---:|---:|---:|
-| `v1` Keras (`mixed_bfloat16`, 5 ép.) | 11 MiB (`.weights.h5`) | 1,4505 | 35,24% | 45,52% |
-| `v1` TFLite FP32 *(desvio BF16→FP32)* | 9,7 MiB | 5,9138 | 36,57% | 43,50% |
-| `v1` TFLite INT8 (Full INT8) | 2,9 MiB | 3,8881 | 40,32% | 39,36% |
-| **`v1.1` Keras (`float32 + TF32`, 10 ép.)** | 11 MiB (`.weights.h5`) | **1,3959** | **33,23%** | **47,89%** |
-| **[`v1.1` TFLite FP32](tensorflow_ocr/TF_ocr_wolosky_textocr_facebook_v1.1/weights/ocr_recognizer_fp32.tflite)** | 9,7 MiB | **1,3958** | **33,23%** | **47,90%** |
-| **[`v1.1` TFLite INT8](tensorflow_ocr/TF_ocr_wolosky_textocr_facebook_v1.1/weights/ocr_recognizer_int8.tflite)** | **2,9 MiB** (Full INT8) | **1,8396** | **39,39%** | **40,01%** |
-| **[`v1.2` Keras (`float32 + TF32`, 15 ép.)](tensorflow_ocr/TF_ocr_wolosky_textocr_facebook_v1.2/TF_ocr_wolosky_textocr_facebook_v1.2.ipynb)** | — | **1,4039** | **32,78%** | **48,43%** |
-
-- **[TF_ocr_wolosky_textocr_facebook_v2_dgx.ipynb](tensorflow_ocr/TF_ocr_wolosky_textocr_facebook_v2_dgx/TF_ocr_wolosky_textocr_facebook_v2_dgx.ipynb) (Pendente de execução na DGX):** destinado ao treino longo em **`float32` + TF32** (15–20 épocas com `B=64` ou 10 épocas com `B=32`) e calibração INT8 ampliada.
+| Experimento | `TF / TFLite FP32` (Loss / CER ↓ / Acc ↑) | `TFLite INT8` (Loss / CER ↓ / Acc ↑) | Logits INT8 (`scale` / `zp`) |
+|---|---|---|---|
+| `v1` (5 ép., `BF16`) | `1,4505` / `35,24%` / `45,52%` *(TFLite FP32: `5,9138` / `36,57%`)* | `3,8881` / `40,32%` / `39,36%` | — |
+| `v1.1` (10 ép., `FP32+TF32`) | `1,3958` / `33,23%` / `47,90%` | `1,8396` / `39,39%` / `40,01%` | `1,33` / `121` |
+| **`v1.2` (15 ép., `FP32+TF32`)** | `1,4040` / `32,78%` / `48,43%` | **`4,3547` / `38,55%` / `40,99%`** | **`1,50` / `122`** |
+| `v2_dgx` (ES ép. 12, melhor 8) | `8,5612` / `43,28%` / `35,18%` *(Keras)* | — | — |
+| `v3_dgx` (40 ép., `FP32+TF32`) | `1,6386` / `29,75%` / `51,88%` | `2,8330` / `41,91%` / `34,98%` | `2,81` / `127` |
+| **`v3.1_dgx_qat` (+5 ép. QAT)** | **`22,2229` / `29,61%` / `52,00%`** *(QAT sim: `30,12%` / `51,64%`)* | `9,4741` / `39,01%` / `37,28%` | `1,43` / `127` |
 
 ## Firmware ESP32-S3 (`firmware/`)
 
