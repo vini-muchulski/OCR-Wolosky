@@ -319,6 +319,8 @@ def main():
     parser = argparse.ArgumentParser(description="Inferência OCR em TFLite (INT8 / FP32).")
     parser.add_argument("--precision", choices=("int8", "fp32"), default="int8", help="Precisão TFLite (padrão: int8).")
     parser.add_argument("--images", type=str, default=None, help="Arquivo de imagem ou pasta de imagens.")
+    parser.add_argument("--recognizer", type=str, default=None, help="Caminho opcional do reconhecedor .tflite.")
+    parser.add_argument("--config", type=str, default=None, help="Caminho opcional do ocr_config.json.")
     parser.add_argument("--score-threshold", type=float, default=0.25, help="Limiar de confiança do detector.")
     parser.add_argument("--nms-iou", type=float, default=0.45, help="Limiar IoU do NMS.")
     parser.add_argument("--threads", type=int, default=4, help="Threads de CPU do interpretador TFLite.")
@@ -328,8 +330,8 @@ def main():
     base_dir = Path(__file__).resolve().parent
     weights_dir = base_dir / "weights"
     detector_path = weights_dir / f"yunet_n_detector_{args.precision}.tflite"
-    recognizer_path = weights_dir / f"ocr_recognizer_{args.precision}.tflite"
-    config_path = weights_dir / "ocr_config.json"
+    recognizer_path = Path(args.recognizer) if args.recognizer else weights_dir / f"ocr_recognizer_{args.precision}.tflite"
+    config_path = Path(args.config) if args.config else weights_dir / "ocr_config.json"
 
     detector = TFLiteYuNetDetector(detector_path, num_threads=args.threads)
     recognizer = TFLiteWordRecognizer(recognizer_path, config_path, num_threads=args.threads)
