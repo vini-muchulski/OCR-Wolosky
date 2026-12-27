@@ -1,0 +1,13 @@
+.pio
+.vscode/.browse.c_cpp.db*
+.vscode/c_cpp_properties.json
+.vscode/launch.json
+.vscode/ipch
+sdkconfig*
+!sdkconfig.defaults
+managed_components/
+/data/detector.espdl
+/data/input.bin
+/data/email.rgb
+/data/expected.bin
+/src/wifi_config.hpp
