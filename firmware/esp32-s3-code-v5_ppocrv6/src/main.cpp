@@ -42,7 +42,7 @@ constexpr int kDetNumCandidates = 8400;
 constexpr int kDetPreNmsTopK = 1000;
 constexpr int kDetMaxDetections = 256;
 constexpr float kDetConfThreshold = 0.25f;
-constexpr float kDetNmsThreshold = 0.45f;
+constexpr float kDetNmsThreshold = 0.35f;
 constexpr size_t kDetArenaSize = 3424 * 1024;
 constexpr size_t kMaxWordBytes = ppocr::kSteps * 4 + 1;
 
