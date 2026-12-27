@@ -43,3 +43,4 @@ Thumbs.db
 .vscode/
 .idea/
 build
+experimentos_esp_dl/PP-OCRv6_tiny_rec_onnx/calibration
