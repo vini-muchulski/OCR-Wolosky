@@ -1,0 +1,268 @@
+
+Imagem: email.jpeg
+{
+  "success": true,
+  "input_width": 640,
+  "input_height": 640,
+  "num_detections": 16,
+  "input_fnv1a": "b5e0ebcb",
+  "cls_fnv1a": "dd5ab4f3",
+  "bbox_fnv1a": "5b83d005",
+  "obj_fnv1a": "a59e19df",
+  "receive_us": 846378,
+  "detector_load_us": 0,
+  "input_copy_us": 201443,
+  "detector_inference_us": 2539093,
+  "detector_postprocess_us": 29663,
+  "recognizer_load_us": 0,
+  "recognizer_inference_us": 13154298,
+  "total_processing_us": 15924514,
+  "detector_arena_used": 3339612,
+  "detector_arena_capacity": 3506176,
+  "recognizer_arena_used": 558880,
+  "recognizer_arena_capacity": 558880,
+  "detector_model_bytes": 169896,
+  "recognizer_model_bytes": 2380544,
+  "internal_free": 158763,
+  "psram_free": 2530560
+}
+  L01: Coe Lira, tudo certo?
+  L02: Então, eu queria te dar um aviso.
+  L03: Essas aulas tão brabas.
+  L04: Abração
+Resultado: python/results_letterbox/email_ocr_esp32.png
+
+Imagem: enc_ufsc.png
+{
+  "success": true,
+  "input_width": 640,
+  "input_height": 640,
+  "num_detections": 12,
+  "input_fnv1a": "cb78b115",
+  "cls_fnv1a": "921ecdce",
+  "bbox_fnv1a": "d0cc5d5a",
+  "obj_fnv1a": "eced2636",
+  "receive_us": 1458419,
+  "detector_load_us": 0,
+  "input_copy_us": 200981,
+  "detector_inference_us": 2510466,
+  "detector_postprocess_us": 29995,
+  "recognizer_load_us": 0,
+  "recognizer_inference_us": 10019623,
+  "total_processing_us": 12761079,
+  "detector_arena_used": 3339612,
+  "detector_arena_capacity": 3506176,
+  "recognizer_arena_used": 558880,
+  "recognizer_arena_capacity": 558880,
+  "detector_model_bytes": 169896,
+  "recognizer_model_bytes": 2380544,
+  "internal_free": 158715,
+  "psram_free": 2530560
+}
+  L01: Engenharia da
+  L02: Computaçá
+  L03: Bacharelado Bacharelado
+  L04: Universidade Federal de Santa Catarina
+  L05: Araranguá
+  L06: 2026
+Resultado: python/results_letterbox/enc_ufsc_ocr_esp32.png
+
+Imagem: image_livro_0.png
+{
+  "success": true,
+  "input_width": 640,
+  "input_height": 640,
+  "num_detections": 8,
+  "input_fnv1a": "0ca27c22",
+  "cls_fnv1a": "1f413d96",
+  "bbox_fnv1a": "c417f660",
+  "obj_fnv1a": "ead5125e",
+  "receive_us": 755308,
+  "detector_load_us": 0,
+  "input_copy_us": 199305,
+  "detector_inference_us": 2655701,
+  "detector_postprocess_us": 28242,
+  "recognizer_load_us": 0,
+  "recognizer_inference_us": 6504991,
+  "total_processing_us": 9388254,
+  "detector_arena_used": 3339612,
+  "detector_arena_capacity": 3506176,
+  "recognizer_arena_used": 558880,
+  "recognizer_arena_capacity": 558880,
+  "detector_model_bytes": 169896,
+  "recognizer_model_bytes": 2380544,
+  "internal_free": 158759,
+  "psram_free": 2530560
+}
+  L01: Fronteiras da
+  L02: Engenharia e
+  L03: Ciências Ambientais
+  L04: Perspectivas multidisciplinares
+Resultado: python/results_letterbox/image_livro_0_ocr_esp32.png
+
+Imagem: image_livro_1.png
+{
+  "success": true,
+  "input_width": 640,
+  "input_height": 640,
+  "num_detections": 5,
+  "input_fnv1a": "f035354d",
+  "cls_fnv1a": "dfbefffb",
+  "bbox_fnv1a": "d8281a8a",
+  "obj_fnv1a": "a6e9950a",
+  "receive_us": 2373199,
+  "detector_load_us": 0,
+  "input_copy_us": 199918,
+  "detector_inference_us": 2529101,
+  "detector_postprocess_us": 28007,
+  "recognizer_load_us": 0,
+  "recognizer_inference_us": 4315541,
+  "total_processing_us": 7072583,
+  "detector_arena_used": 3339612,
+  "detector_arena_capacity": 3506176,
+  "recognizer_arena_used": 558880,
+  "recognizer_arena_capacity": 558880,
+  "detector_model_bytes": 169896,
+  "recognizer_model_bytes": 2380544,
+  "internal_free": 158751,
+  "psram_free": 2530560
+}
+  L01: CONCEITC NCEITOS I DE
+  L02: ASTRONC RONOMIA
+Resultado: python/results_letterbox/image_livro_1_ocr_esp32.png
+
+Imagem: image_livro_2.png
+{
+  "success": true,
+  "input_width": 640,
+  "input_height": 640,
+  "num_detections": 7,
+  "input_fnv1a": "21fd2fef",
+  "cls_fnv1a": "54f3c88c",
+  "bbox_fnv1a": "904995fe",
+  "obj_fnv1a": "44f6d751",
+  "receive_us": 2325650,
+  "detector_load_us": 0,
+  "input_copy_us": 200492,
+  "detector_inference_us": 2517476,
+  "detector_postprocess_us": 28708,
+  "recognizer_load_us": 0,
+  "recognizer_inference_us": 5840459,
+  "total_processing_us": 8587151,
+  "detector_arena_used": 3339612,
+  "detector_arena_capacity": 3506176,
+  "recognizer_arena_used": 558880,
+  "recognizer_arena_capacity": 558880,
+  "detector_model_bytes": 169896,
+  "recognizer_model_bytes": 2380544,
+  "internal_free": 158771,
+  "psram_free": 2530560
+}
+  L01: A  Inteligência Artificial
+  L02: nas Ciências  de Dados
+Resultado: python/results_letterbox/image_livro_2_ocr_esp32.png
+
+Imagem: image_livro_3.png
+{
+  "success": true,
+  "input_width": 640,
+  "input_height": 640,
+  "num_detections": 86,
+  "input_fnv1a": "18e1c8a8",
+  "cls_fnv1a": "a76b507c",
+  "bbox_fnv1a": "ca3ba816",
+  "obj_fnv1a": "a0527825",
+  "receive_us": 1241184,
+  "detector_load_us": 0,
+  "input_copy_us": 200318,
+  "detector_inference_us": 2530388,
+  "detector_postprocess_us": 42963,
+  "recognizer_load_us": 0,
+  "recognizer_inference_us": 69721749,
+  "total_processing_us": 72495432,
+  "detector_arena_used": 3339612,
+  "detector_arena_capacity": 3506176,
+  "recognizer_arena_used": 558880,
+  "recognizer_arena_capacity": 558880,
+  "detector_model_bytes": 169896,
+  "recognizer_model_bytes": 2380544,
+  "internal_free": 158763,
+  "psram_free": 2530560
+}
+  L01: 20 Conceitos de Astronomia
+  L02: 0 ano niciava-se em 25 de de dezembro, e e 0 ano do nascin scime  men to
+  L03: passou a 1s se chamar ano 1 da Era Cristă. 0 ano imediata ediatamente ament ante"
+  L04: rior designava-se como ano 1 antes de Cristo (1 a.c); nao existia
+  L05: o ano 0 0 imei leIro sécul Lo associag ociação de 100 anos sucessivos) termi
+  L06: nou em 25 de dezembr ro de 100 d. .C. 0 ano utilizado izado como padrã rão era
+  L07: o Ju1i ulian ano.
+Resultado: python/results_letterbox/image_livro_3_ocr_esp32.png
+
+Imagem: image_livro_4.png
+{
+  "success": true,
+  "input_width": 640,
+  "input_height": 640,
+  "num_detections": 31,
+  "input_fnv1a": "0d225df0",
+  "cls_fnv1a": "4d5c9b06",
+  "bbox_fnv1a": "52dfed47",
+  "obj_fnv1a": "c82e5544",
+  "receive_us": 1353487,
+  "detector_load_us": 0,
+  "input_copy_us": 201262,
+  "detector_inference_us": 2505483,
+  "detector_postprocess_us": 32691,
+  "recognizer_load_us": 0,
+  "recognizer_inference_us": 25359456,
+  "total_processing_us": 28098904,
+  "detector_arena_used": 3339612,
+  "detector_arena_capacity": 3506176,
+  "recognizer_arena_used": 558880,
+  "recognizer_arena_capacity": 558880,
+  "detector_model_bytes": 169896,
+  "recognizer_model_bytes": 2380544,
+  "internal_free": 158703,
+  "psram_free": 2530560
+}
+  L01: Redes Neurais Convolucionais (CNNs) sao uma variante das redes neurais
+  L02: projetadas especificame para processar dados que têm uma estrutura de grade,
+  L03: Como imagens. São compostas por camadas convolucionais que aplicam filtros
+Resultado: python/results_letterbox/image_livro_4_ocr_esp32.png
+
+Imagem: test.png
+{
+  "success": true,
+  "input_width": 640,
+  "input_height": 640,
+  "num_detections": 61,
+  "input_fnv1a": "ee3d8ecb",
+  "cls_fnv1a": "2b42ddaa",
+  "bbox_fnv1a": "8be0385f",
+  "obj_fnv1a": "bac7798a",
+  "receive_us": 1623417,
+  "detector_load_us": 0,
+  "input_copy_us": 200727,
+  "detector_inference_us": 2516153,
+  "detector_postprocess_us": 43491,
+  "recognizer_load_us": 0,
+  "recognizer_inference_us": 49271278,
+  "total_processing_us": 52031664,
+  "detector_arena_used": 3339612,
+  "detector_arena_capacity": 3506176,
+  "recognizer_arena_used": 558880,
+  "recognizer_arena_capacity": 558880,
+  "detector_model_bytes": 169896,
+  "recognizer_model_bytes": 2380544,
+  "internal_free": 158707,
+  "psram_free": 2530560
+}
+  L01: This IS a lot of 12 point text to test the
+  L02: ocr code and see if it works on all types
+  L03: of file format.
+  L04: The quick brown dog jumped over the
+  L05: lazy fox. The quick brown dog jumped
+  L06: over the lazy fox The quick brown dog
+  L07: jumped over the laz azy fox. The quick
+  L08: brown dog jumped over the lazy fox.
+Resultado: python/results_letterbox/test_ocr_esp32.png
