@@ -52,12 +52,26 @@ def order_predictions(detections):
     return ordered
 
 
+def letterbox(image):
+    height, width = image.shape[:2]
+    scale = INPUT_SIZE / max(width, height)
+    resized_w = max(1, round(width * scale))
+    resized_h = max(1, round(height * scale))
+    left = (INPUT_SIZE - resized_w) // 2
+    top = (INPUT_SIZE - resized_h) // 2
+    canvas = np.full((INPUT_SIZE, INPUT_SIZE, 3), 255, dtype=np.uint8)
+    canvas[top:top + resized_h, left:left + resized_w] = cv2.resize(
+        image, (resized_w, resized_h), interpolation=cv2.INTER_LINEAR
+    )
+    return canvas, left, top, resized_w, resized_h
+
+
 def infer_image(image_path):
     image = cv2.imread(str(image_path))
     if image is None:
         raise FileNotFoundError(f"Não foi possível ler: {image_path}")
-    resized = cv2.resize(image, (INPUT_SIZE, INPUT_SIZE), interpolation=cv2.INTER_LINEAR)
-    rgb = cv2.cvtColor(resized, cv2.COLOR_BGR2RGB)
+    canvas, left, top, resized_w, resized_h = letterbox(image)
+    rgb = cv2.cvtColor(canvas, cv2.COLOR_BGR2RGB)
     payload = np.ascontiguousarray(rgb, dtype=np.uint8).tobytes()
     response = requests.post(
         f"{BASE_URL}/predict_bin",
@@ -83,10 +97,12 @@ def infer_image(image_path):
 
     height, width = image.shape[:2]
     for det in result["detections"]:
-        x1 = int(round(det["x1"] * width / INPUT_SIZE))
-        y1 = int(round(det["y1"] * height / INPUT_SIZE))
-        x2 = int(round(det["x2"] * width / INPUT_SIZE))
-        y2 = int(round(det["y2"] * height / INPUT_SIZE))
+        x1 = max(0, round((det["x1"] - left) * width / resized_w))
+        y1 = max(0, round((det["y1"] - top) * height / resized_h))
+        x2 = min(width - 1, round((det["x2"] - left) * width / resized_w))
+        y2 = min(height - 1, round((det["y2"] - top) * height / resized_h))
+        if x1 >= x2 or y1 >= y2:
+            continue
         label = f"{det.get('text', '')} ({det['score']:.2f})"
         cv2.rectangle(image, (x1, y1), (x2, y2), (0, 0, 255), 2)
         cv2.putText(
