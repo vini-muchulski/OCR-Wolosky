@@ -2,6 +2,8 @@
 
 O ESP32-S3 N16R8 recebe uma imagem RGB por HTTP, detecta palavras com YuNet-N (TFLite Micro e ESP-NN dual-core) e reconhece cada recorte com PP-OCRv6 (ESP-DL 3.3.18). O [cliente Python](python/teste_inferencia.py) ordena as palavras por linha e grava as imagens anotadas em `python/results/`.
 
+**Configuração atual.** Letterbox branco, confiança mínima de 0,25, NMS com IoU de 0,35 e ESP-DL em `MULTI_CORE`. O firmware está em teste com margens adaptativas. A [referência sem margens](python/results_letterbox_nms035/results.txt) usa os mesmos limiares.
+
 ## Gravação
 
 Em um clone novo, siga a seção [Prepare the checkout](../docs/QUICKSTART.md#prepare-the-checkout) para inicializar os submódulos e aplicar os patches da v4. Configure a rede da v5 em [src/main.cpp](src/main.cpp). O assembler incorpora `data/yunet_n_detector_int8.tflite`, `data/recognizer.espdl` e `data/ctc.bin` na aplicação. A v5 dispensa `uploadfs`.
@@ -29,7 +31,7 @@ Em outro terminal na pasta da v5, substitua o IP pelo endereço exibido na seria
 
 ```bash
 export ESP32_IP=192.168.10.7
-export OUTPUT_IMAGE_DIR=python/results_letterbox
+export OUTPUT_IMAGE_DIR="python/results_adaptive_margin_$(date +%Y%m%d_%H%M%S)"
 curl "http://$ESP32_IP/status"
 mkdir -p "$OUTPUT_IMAGE_DIR"
 uv run --with numpy --with requests --with opencv-python --with matplotlib python/teste_inferencia.py | tee "$OUTPUT_IMAGE_DIR/results.txt"
@@ -112,7 +114,7 @@ As contagens foram lidas nas grades de `python/results_thresholds/`. Quatro imag
 
 Os painéis A, B e C eliminaram a caixa duplicada de `Bacharelado`. O corte em `Computação` e a fragmentação de `ASTRONOMIA` persistiram. A configuração C removeu 14 caixas no PC. Essa redução pode incluir palavras válidas. O teste avaliou apenas a detecção.
 
-**A referência soma 226 caixas nos dois ambientes, mas diverge em duas imagens.** O PC detectou uma caixa a menos em `image_livro_3.png` e uma a mais em `test.png`. As grades não registram os hashes. Antes de alterar os limiares do firmware, é preciso conferir a entrada e as saídas do detector nessas imagens e avaliar as transcrições na placa.
+**A referência soma 226 caixas nos dois ambientes, mas diverge em duas imagens.** O PC detectou uma caixa a menos em `image_livro_3.png` e uma a mais em `test.png`. Os hashes de entrada coincidiram nas oito imagens. Os hashes das saídas `cls`, `bbox` e `obj` divergiram em todas. Ainda falta comparar os valores dos tensores para medir a magnitude dessas diferenças.
 
 ### Reprodução
 
@@ -123,3 +125,46 @@ uv run --python 3.11 --with ai-edge-litert==2.5.0 --with numpy --with opencv-pyt
 ```
 
 O script salva grades 2×2 em `python/results_thresholds/`. Se existir `python/results_letterbox/results.txt`, ele compara a contagem de referência e os hashes de entrada e das saídas `cls`, `bbox` e `obj` com o log da placa. A última coluna do terminal informa quais campos divergiram.
+
+## NMS e margens adaptativas no ESP32-S3
+
+As três rodadas usaram as mesmas oito imagens, letterbox, confiança de 0,25 e PP-OCRv6 W16A16 em `MULTI_CORE`. Os tempos são acumulados, sem recepção por Wi-Fi. A última coluna divide o tempo de reconhecimento pelo número de recortes.
+
+| Rodada e log | Caixas | Reconhecimento | Processamento total | Média por recorte |
+|---|---:|---:|---:|---:|
+| [NMS 0,45 sem margens](python/results_letterbox/results.txt) | 226 | 184,19 s | 206,36 s | 815,0 ms |
+| [NMS 0,35 sem margens](python/results_letterbox_nms035/results.txt) | 217 | 176,90 s | 199,01 s | 815,2 ms |
+| [NMS 0,35 com margens](python/results_adaptive_margin/results.txt) | 217 | 176,84 s | 198,87 s | 814,9 ms |
+
+### 1. Validação da configuração B
+
+Em [src/main.cpp](src/main.cpp), alteramos apenas `kDetNmsThreshold` de `0.45f` para `0.35f`. A configuração B manteve a confiança em 0,25 para preservar detecções de baixa confiança. Na placa, houve nove recortes a menos e o processamento caiu 7,35 s (3,56%).
+
+- `enc_ufsc.png` passou de 12 para 11 caixas e eliminou a repetição de `Bacharelado`.
+- `image_livro_1.png` passou de 5 para 4 caixas. A sobreposição em `CONCEITOS` diminuiu, mas o final da palavra continuou cortado e `ASTRONOMIA` permaneceu dividida.
+- `image_livro_3.png` passou de 86 para 79 caixas. Foram eliminadas repetições como `de de dezembro`, com perda de alguns fragmentos.
+- As outras cinco imagens mantiveram as transcrições. A diferença entre as 216 caixas do PC e as 217 da placa na configuração B ocorreu em `test.png` (60 contra 61).
+
+### 2. Expansão dos recortes para reconhecimento
+
+Após o NMS, `prepare_word_input()` arredonda os limites da caixa para fora e calcula as margens a partir da altura em pixels. Acrescenta até **15% da altura de cada lado** e **5% acima e abaixo**, com arredondamento para o pixel mais próximo. A expansão respeita a borda da imagem e metade da distância livre até a caixa vizinha. Uma sobreposição prévia bloqueia a expansão no lado afetado.
+
+Apenas o recorte enviado ao PP-OCRv6 muda. A API e as imagens anotadas continuam mostrando as caixas originais do YuNet-N. Entre as duas rodadas com NMS 0,35, os hashes de entrada e das três saídas do detector coincidiram nas oito imagens. A PSRAM livre permaneceu em 2.530.560 bytes após cada requisição.
+
+| Imagem | Sem margens | Com margens |
+|---|---|---|
+| `email.jpeg` | `Abração` | `Abraçãol`, possivelmente por incluir o cursor |
+| `enc_ufsc.png` | `Computaçá` e `Universidade Federal` | `Computaçå` e `Universidade I Federal` |
+| `image_livro_0.png`, `image_livro_1.png`, `image_livro_2.png` | Duas capas corretas e uma com fragmentação | Transcrições idênticas |
+| `image_livro_3.png` | `nao`, `o Ju1i ano.` | `não`, `0 Ju1i ano.` |
+| `image_livro_4.png` | `sao`, `especificame` (28/31 termos exatos) | `são`, `especificamer` (29/31 termos exatos) |
+| `test.png` | `This IS`, `lazy fox The` | `This is`, `lazy fox. The` |
+
+As margens recuperaram alguns acentos e sinais de pontuação, mas introduziram caracteres em palavras antes corretas. Uma rodada por configuração e inspeção visual são insuficientes para estabelecer ganho global de qualidade ou velocidade.
+
+### Reprodução e próximo teste
+
+1. Para reproduzir a referência sem margens, use `pad_x = 0` e `pad_y = 0` em `prepare_word_input()`. Mantenha `kDetNmsThreshold = 0.35f`. A rodada histórica de 226 caixas usou `0.45f` sem margens.
+2. Para isolar a contribuição da margem vertical, o próximo teste proposto mantém os 5% verticais e define apenas `pad_x = 0`. Essa variante ainda não foi avaliada.
+3. Após cada alteração, recompile e grave a placa. Repita o teste por Wi-Fi em um diretório novo. Alterar `OUTPUT_IMAGE_DIR` só muda o destino dos arquivos.
+4. Com NMS 0,35, confira as 217 detecções e os hashes por imagem antes de comparar as transcrições. Para decidir quais margens manter, anote os textos de referência e meça CER e WER nas mesmas oito imagens.
