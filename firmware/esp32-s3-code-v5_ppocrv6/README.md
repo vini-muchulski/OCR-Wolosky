@@ -6,6 +6,8 @@ O ESP32-S3 N16R8 recebe uma imagem RGB por HTTP, detecta palavras com YuNet-N (T
 
 ## Gravação
 
+A [v6](../esp32-s3-code-v6_ppocrv6/README.md) também usa `src/recognizer.cpp`, `data/recognizer.espdl` e `data/ctc.bin` desta pasta. Para preparar a v6, basta gerar esses arquivos e manter a estrutura de diretórios. A v6 tem configuração de Wi-Fi própria e dispensa a gravação da v5.
+
 Em um clone novo, siga a seção [Prepare the checkout](../docs/QUICKSTART.md#prepare-the-checkout) para inicializar os submódulos e aplicar os patches da v4. Configure a rede da v5 em [src/main.cpp](src/main.cpp). O assembler incorpora `data/yunet_n_detector_int8.tflite`, `data/recognizer.espdl` e `data/ctc.bin` na aplicação. A v5 dispensa `uploadfs`.
 
 Se os arquivos do reconhecedor estiverem ausentes, conclua a [calibração e exportação W16A16](../../experimentos_esp_dl/PP-OCRv6_tiny_rec_onnx/README.md#reprodução). Em seguida, a partir da raiz do repositório, prepare os arquivos da placa.

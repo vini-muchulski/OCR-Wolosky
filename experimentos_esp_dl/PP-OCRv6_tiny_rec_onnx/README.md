@@ -1,6 +1,8 @@
 # PP-OCRv6 Tiny Rec no ESP32-S3 com ESP-DL
 
-O experimento avalia a substituição do reconhecedor MobileNetV2 da [v4 DGX](../../firmware/esp32-s3-code-v4_dgx/README.md) pelo [PP-OCRv6 Tiny Rec](hf_data/README.md). O detector YuNet-N continua em TFLite Micro. A avaliação usa recortes anotados do TextOCR para medir o reconhecimento isoladamente.
+O experimento avalia a substituição do reconhecedor MobileNetV2 da [v4 DGX](../../firmware/esp32-s3-code-v4_dgx/README.md) pelo [PP-OCRv6 Tiny Rec](hf_data/README.md). A avaliação usa recortes anotados do TextOCR para medir o reconhecimento isoladamente.
+
+A v5 usa o YuNet-N para recortar palavras. A [v6](../../firmware/esp32-s3-code-v6_ppocrv6/README.md) reutiliza o mesmo reconhecedor W16A16 e o mesmo vocabulário da v5 para transcrever linhas do [PP-OCRv6 Tiny Det](../PP-OCRv6_tiny_det_onnx/README.md). A entrada de 48×320 e os 40 passos CTC limitam o comprimento das linhas.
 
 ## Resultados em 1.000 recortes do TextOCR
 
