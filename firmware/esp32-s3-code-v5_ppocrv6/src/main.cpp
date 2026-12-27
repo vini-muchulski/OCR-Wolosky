@@ -468,16 +468,62 @@ static bool postprocess_detections(const DetectorTensors &tensors, size_t *out_c
   return true;
 }
 
-static void prepare_word_input(const uint8_t *image_rgb, const Detection &box, int16_t *dst)
+static int half_gap(float gap)
+{
+  return std::max(0, static_cast<int>(gap * 0.5f));
+}
+
+static void prepare_word_input(const uint8_t *image_rgb, const Detection &box, size_t count, int16_t *dst)
 {
   constexpr int rec_h = ppocr::kHeight;
   constexpr int rec_w = ppocr::kWidth;
   std::fill_n(dst, rec_h * rec_w * 3, 0);
 
-  const int left = std::max(0, std::min(kDetInputWidth - 1, static_cast<int>(std::floor(box.x1))));
-  const int top = std::max(0, std::min(kDetInputHeight - 1, static_cast<int>(std::floor(box.y1))));
-  const int right = std::max(left + 1, std::min(kDetInputWidth, static_cast<int>(std::ceil(box.x2))));
-  const int bottom = std::max(top + 1, std::min(kDetInputHeight, static_cast<int>(std::ceil(box.y2))));
+  const int x1 = static_cast<int>(std::floor(box.x1));
+  const int y1 = static_cast<int>(std::floor(box.y1));
+  const int x2 = static_cast<int>(std::ceil(box.x2));
+  const int y2 = static_cast<int>(std::ceil(box.y2));
+  const int pad_x = static_cast<int>(std::round((y2 - y1) * 0.15f));
+  const int pad_y = static_cast<int>(std::round((y2 - y1) * 0.05f));
+  int left = std::max(0, x1 - pad_x);
+  int right = std::min(kDetInputWidth, x2 + pad_x);
+  int top = std::max(0, y1 - pad_y);
+  int bottom = std::min(kDetInputHeight, y2 + pad_y);
+
+  for (size_t i = 0; i < count; ++i)
+  {
+    const Detection &other = app_ctx.detections[i];
+    if (other.y1 >= y2 || other.y2 <= y1)
+    {
+      continue;
+    }
+    if (other.x1 < x1)
+    {
+      left = std::max(left, x1 - half_gap(x1 - other.x2));
+    }
+    if (other.x2 > x2)
+    {
+      right = std::min(right, x2 + half_gap(other.x1 - x2));
+    }
+  }
+
+  for (size_t i = 0; i < count; ++i)
+  {
+    const Detection &other = app_ctx.detections[i];
+    if (other.x1 >= right || other.x2 <= left)
+    {
+      continue;
+    }
+    if (other.y1 < y1)
+    {
+      top = std::max(top, y1 - half_gap(y1 - other.y2));
+    }
+    if (other.y2 > y2)
+    {
+      bottom = std::min(bottom, y2 + half_gap(other.y1 - y2));
+    }
+  }
+
   const int crop_w = right - left;
   const int crop_h = bottom - top;
 
@@ -571,7 +617,7 @@ static void run_recognizer_stage(const uint8_t *image_rgb, InferenceResult &resu
   const int64_t start = esp_timer_get_time();
   for (size_t i = 0; i < result.detections_count; ++i)
   {
-    prepare_word_input(image_rgb, app_ctx.detections[i], ppocr::input());
+    prepare_word_input(image_rgb, app_ctx.detections[i], result.detections_count, ppocr::input());
     ppocr::run(app_ctx.word_texts + i * kMaxWordBytes);
   }
   result.rec_inference_us = esp_timer_get_time() - start;
