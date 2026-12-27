@@ -7,7 +7,7 @@ Guia técnico para agentes de código trabalhando no repositório **OCR-Wolosky*
 O projeto implementa um pipeline de **OCR em dois estágios** (treinados separadamente), com implementações paralelas em **PyTorch** e **TensorFlow/Keras (+ TFLite FP32/INT8)**:
 
 1. **Detecção de texto (`YuNet-N`):** localiza regiões de palavras (classe única `text`, caixas alinhadas aos eixos, entrada `640 × 640`, 75.622 parâmetros).
-2. **Reconhecimento de palavras (`MobileNetV2 + Conv1d + CTC`):** transcreve recortes individuais de palavras (entrada RGB `48 × 1.352` com resize preservando proporção + padding branco, `output_stride = 32`, decodificação CTC gulosa).
+2. **Reconhecimento de palavras.** O modelo original usa MobileNetV2 RGB `48×1352`, a v4 usa MobileNetV2 RGB `48×384` e a v5 usa PP-OCRv6 BGR `48×320`. Os três usam CTC guloso.
 
 ## Mapa do repositório e estado atual
 
@@ -25,12 +25,15 @@ O projeto implementa um pipeline de **OCR em dois estágios** (treinados separad
 | `tensorflow_ocr/dgx/TF_Yunet_OCR_v2_dgx/` | TensorFlow/TFLite | Detector na DGX (`mAP@50 = 0,4428`) + `yunet_n_detector_{fp32,int8}.tflite` validados | Concluído |
 | `tensorflow_ocr/local/TF_ocr_wolosky_textocr_facebook_v1/` | TensorFlow/TFLite | Treino otimizado local (épocas 1–5, `B=64`, `mixed_bfloat16`, 35,24% CER val) + `checks/check_tflite_parity.py` | Concluído |
 | `tensorflow_ocr/local/TF_ocr_wolosky_textocr_facebook_v1.1/` | TensorFlow/TFLite | Continuação (+5 épocas, total 10, `float32 + TF32`, `LR=6e-4`): FP32 `33,23% CER` / `47,90% acc`, INT8 `39,39% CER` | Concluído |
-| `tensorflow_ocr/local/TF_ocr_wolosky_textocr_facebook_v1.2/` | TensorFlow/TFLite | Continuação (épocas 11–15, `float32 + TF32`): FP32 `32,78% CER` / `48,43% acc`, INT8 **`38,55% CER` / `40,99% acc`** (melhor INT8 atual, em uso no ESP32-S3 e `teste_inferencia_tflite/`) | Concluído |
+| `tensorflow_ocr/local/TF_ocr_wolosky_textocr_facebook_v1.2/` | TensorFlow/TFLite | Continuação (épocas 11–15, `float32 + TF32`): FP32 `32,78% CER` / `48,43% acc`, INT8 **`38,55% CER` / `40,99% acc`** (usado no firmware original) | Concluído |
 | `tensorflow_ocr/dgx/TF_ocr_wolosky_textocr_facebook_v2_dgx/` | TensorFlow/TFLite | Treino H100 encerrado por ES na ép. 12 durante warmup de 30% (`LR=2e-3`); melhor ép. 8 (`43,28% CER`) | Concluído (descartado) |
 | `tensorflow_ocr/dgx/TF_ocr_wolosky_textocr_facebook_v3_dgx/` | TensorFlow/TFLite | 40 épocas H100 (`LR=1e-3`, warmup 10% + guarda ES): FP32 `29,75% CER` / `51,88% acc`; INT8 `41,91% CER` (logits `[-715,5, 0,0]`, `zp=127`) | Concluído |
 | `tensorflow_ocr/dgx/TF_ocr_wolosky_textocr_facebook_v3.1_dgx_qat/` | TensorFlow/TFLite | +5 épocas QAT nativo Keras 3 + `LOGIT_L2=1e-4`: melhor FP32 (`29,61% CER` / `52,00% acc`), QAT sim `30,12% CER`, INT8 `39,01% CER` / `37,28% acc` | Concluído |
-| `tensorflow_ocr/dgx/TF_ocr_wolosky_textocr_facebook_v4_dgx/` | TensorFlow/TFLite | MobileNetV2 `α=1.0` truncada em `block_12_add` (`s=16`), `48×384` (`24` steps), vocabulário enxuto ASCII+PT-BR, `ReLU6`, `LOGIT_L2=1e-4`, `B=128` | Pendente de execução |
-| `firmware/` | ESP-IDF / C++ / TFLM | Firmware ESP32-S3 N16R8 Full INT8 (YuNet-N `640×640` + MobileNetV2 CTC `48×1352`, TFLM `v1.4.4`, ESP-NN dual-core, buffers PSRAM pré-alocados no boot, submódulos + `apply_patches.sh`) | Validado em hardware |
+| `tensorflow_ocr/dgx/TF_ocr_wolosky_textocr_facebook_v4_dgx/` | TensorFlow/TFLite | MobileNetV2 `α=1.0` truncada em `block_12_add` (`s=16`), `48×384` (24 passos), 122 classes, `ReLU6`, `LOGIT_L2=1e-4`, `B=128` | Integrado à v4 |
+| `experimentos_esp_dl/PP-OCRv6_tiny_rec_onnx/` | ONNX / ESP-PPQ | 256 recortes de calibração. W16A16 simulado atingiu CER de 24,75% e 58,70% de acerto exato em 1.000 recortes TextOCR | Exportado |
+| `firmware/esp32-s3-code/` | ESP-IDF / C++ / TFLM | YuNet-N INT8 + MobileNetV2 CTC `48×1352`, TFLM `v1.4.4` e ESP-NN dual-core | Validado em hardware |
+| `firmware/esp32-s3-code-v4_dgx/` | TFLM / ESP-NN | YuNet-N INT8 + MobileNetV2 v4 INT8 com configuração no LittleFS | Validado em hardware |
+| `firmware/esp32-s3-code-v5_ppocrv6/` | TFLM / ESP-DL 3.3.18 | YuNet-N INT8 + PP-OCRv6 W16A16 em `MULTI_CORE`. Média de 815,0 ms por recorte com letterbox em oito imagens | Validado em hardware |
 
 ## Contratos de arquitetura e pré-processamento
 
@@ -46,7 +49,13 @@ O projeto implementa um pipeline de **OCR em dois estágios** (treinados separad
   - `yunet_n_detector_int8.tflite` (165,9 KiB, full quantization I/O `int8`, `mAP@50 = 0,4395`).
   - Decodificação de caixas e NMS ficam **fora** do modelo TFLite.
 
-### Reconhecedor (`MobileNetV2 + Conv1d + CTC`)
+### Firmware v5 (`PP-OCRv6 W16A16`)
+
+- O cliente Python preserva a proporção com letterbox branco em RGB 640×640. O firmware recorta nessa imagem e o cliente remapeia as caixas para a original.
+- O reconhecedor recebe BGR INT16 `[1,48,320,3]`, expoente −14, com zeros à direita após normalização. A saída é INT16 `[1,40,6906]`, expoente −8.
+- O [guia da v5](firmware/esp32-s3-code-v5_ppocrv6/README.md) descreve como gerar `recognizer.espdl` e `ctc.bin` antes do build. Os modelos são incorporados ao firmware.
+
+### Reconhecedor original (`MobileNetV2 + Conv1d + CTC`)
 - **Arquitetura:** backbone `MobileNetV2` (`output_stride = 32`, `alpha = 1.0`), redução por média na dimensão de altura, seguida por cabeça `Conv1d(C -> 128, k=1) -> ReLU -> Conv1d(128 -> 128, k=3, pad=1) -> ReLU -> Dropout(0.1) -> Conv1d(128 -> vocab, k=1)`.
 - **Entrada:** tela RGB `48 × 1.352` (`IMG_HEIGHT = 48`, `MAX_WIDTH = 1352`), redimensionando a palavra preservando proporção e colando centralizada verticalmente à esquerda sobre fundo branco. Com `stride = 32`, produz **43 passos temporais** para CTC.
 - **Filtros de dataset (TextOCR):** exclui transcrições vazias, `"."` e palavras cujo comprimento codificado excede a capacidade CTC.
@@ -76,7 +85,6 @@ O projeto implementa um pipeline de **OCR em dois estágios** (treinados separad
 
 ## Próximos passos conhecidos do projeto
 
-- Executar `tensorflow_ocr/dgx/TF_ocr_wolosky_textocr_facebook_v4_dgx/TF_ocr_wolosky_textocr_facebook_v4_dgx.ipynb` na DGX e avaliar FP32 vs. Full INT8.
-- Ao promover o reconhecedor da `v4_dgx` (`48×384`, `output_stride=16`, `24` steps) para o **ESP32-S3**, atualizar `firmware/esp32-s3-code/src/main.cpp` para ler `max_width` e `output_stride` dinamicamente de `/littlefs/ocr_config.json` (e avaliar manter o reconhecedor `< 0,5 MiB` residente em PSRAM).
+- Conferir os hashes da comparação de confiança e NMS da v5. A referência com letterbox produziu 226 caixas tanto no PC quanto na placa, com diferenças em `image_livro_3.png` e `test.png`. Validar as transcrições no ESP32-S3 antes de promover novos limiares.
 - Atualizar a exceção no `.gitignore` de `!tensorflow_ocr/TF_Yunet_OCR_v2_dgx/best_yunet_n_detector.weights.h5` para `!tensorflow_ocr/dgx/TF_Yunet_OCR_v2_dgx/best_yunet_n_detector.weights.h5`.
 - Manter `README.md`, `AGENTS.md` e `firmware/docs/` sincronizados quando novos experimentos forem concluídos ou promovidos.

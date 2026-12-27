@@ -1,8 +1,8 @@
 # OCR-Wolosky
 
-Experimentos de **OCR em dois estágios** — **detecção de regiões de texto** com **YuNet-N** e **reconhecimento de palavras** com **MobileNetV2 + Conv1d + CTC** — desenvolvidos em **PyTorch** e portados para **TensorFlow/Keras** com exportação para **TFLite (FP32 e INT8)**.
+O projeto implementa **OCR em dois estágios**. O YuNet-N detecta palavras e um reconhecedor com decodificação CTC transcreve cada recorte. Os experimentos incluem PyTorch, TensorFlow/Keras, TFLite e ESP-DL.
 
-Os dois modelos são treinados separadamente e integrados na etapa de inferência.
+A [v5 no ESP32-S3](firmware/esp32-s3-code-v5_ppocrv6/README.md) combina YuNet-N INT8 e PP-OCRv6 Tiny Rec W16A16. A [v4](firmware/esp32-s3-code-v4_dgx/README.md) usa MobileNetV2 INT8 como reconhecedor de referência.
 
 ## Organização
 
@@ -44,22 +44,26 @@ OCR-Wolosky/
 │       ├── yunet_n_detector_{int8,fp32}.tflite
 │       ├── ocr_recognizer_{int8,fp32}.tflite
 │       └── ocr_config.json
-├── firmware/                               # ESP32-S3 (ESP-IDF / PlatformIO + TFLM v1.4.4 + ESP-NN)
+├── experimentos_esp_dl/
+│   └── PP-OCRv6_tiny_rec_onnx/             # exportação, calibração e avaliação no TextOCR
+├── firmware/                               # ESP32-S3 (ESP-IDF / PlatformIO, TFLM, ESP-NN e ESP-DL)
 │   ├── components/                         # submódulos (tflite-lib, esp-nn, esp_littlefs) + patches + apply_patches.sh
 │   ├── docs/                               # quickstart, model card, HTTP API, provenance, porting guide
-│   └── esp32-s3-code/                      # firmware OCR ponta a ponta Full INT8 + cliente HTTP Python
+│   ├── esp32-s3-code/                      # firmware OCR Full INT8 original
+│   ├── esp32-s3-code-v4_dgx/               # YuNet-N INT8 + MobileNetV2 v4 INT8
+│   └── esp32-s3-code-v5_ppocrv6/           # YuNet-N INT8 + PP-OCRv6 W16A16
 └── tensorflow_ocr/                         # TensorFlow/Keras + exportação TFLite
     ├── local/
     │   ├── TF_Yunet_OCR_v1/                        # teste local interrompido
     │   ├── TF_ocr_wolosky_textocr_facebook_v1/     # épocas 1–5 (BF16, RTX 3090) + checks/
     │   ├── TF_ocr_wolosky_textocr_facebook_v1.1/   # épocas 6–10 (FP32+TF32) + TFLite validado
-    │   └── TF_ocr_wolosky_textocr_facebook_v1.2/   # épocas 11–15 (FP32+TF32, melhor INT8 atual: 38,55% CER)
+    │   └── TF_ocr_wolosky_textocr_facebook_v1.2/   # épocas 11–15 (FP32+TF32, INT8 com 38,55% CER)
     └── dgx/
         ├── TF_Yunet_OCR_v2_dgx/                    # detector treinado + TFLite FP32/INT8
         ├── TF_ocr_wolosky_textocr_facebook_v2_dgx/ # interrompido na ép. 12 (ES durante warmup)
         ├── TF_ocr_wolosky_textocr_facebook_v3_dgx/ # 40 épocas (FP32 29,75% CER; INT8 41,91% CER)
         ├── TF_ocr_wolosky_textocr_facebook_v3.1_dgx_qat/ # +5 épocas QAT nativo (melhor FP32: 29,61% CER; INT8 39,01% CER)
-        └── TF_ocr_wolosky_textocr_facebook_v4_dgx/ # MobileNetV2 s16 (block_12_add), 48×384, ~120 classes (pronto p/ DGX)
+        └── TF_ocr_wolosky_textocr_facebook_v4_dgx/ # MobileNetV2 s16 (block_12_add), 48×384, 122 classes
 ```
 
 ## Datasets
@@ -162,11 +166,11 @@ O pós-processamento (decodificação das âncoras/grid e NMS) fica fora do graf
 ### Reconhecedor MobileNetV2 + CTC
 
 - **[v1](tensorflow_ocr/local/TF_ocr_wolosky_textocr_facebook_v1/TF_ocr_wolosky_textocr_facebook_v1.ipynb) (Épocas 1–5, RTX 3090):** `BATCH_SIZE = 64`, `LR = 2e-3`, `mixed_bfloat16`, XLA e pipeline agrupado (`uint8`), 902 classes. [check_tflite_parity.py](tensorflow_ocr/local/TF_ocr_wolosky_textocr_facebook_v1/checks/check_tflite_parity.py) confirmou desvio nas 53 `BatchNorm` ao exportar `mixed_bfloat16 → float32`.
-- **[v1.1](tensorflow_ocr/local/TF_ocr_wolosky_textocr_facebook_v1.1/TF_ocr_wolosky_textocr_facebook_v1.1.ipynb) e [v1.2](tensorflow_ocr/local/TF_ocr_wolosky_textocr_facebook_v1.2/TF_ocr_wolosky_textocr_facebook_v1.2.ipynb) (Épocas 6–15, RTX 3090):** continuações em **`float32` + TF32** com paridade exata Keras/TFLite FP32; a **`v1.2`** é atualmente o **melhor modelo Full INT8** (`38,55% CER` / `40,99% acc`), implantado em `teste_inferencia_tflite/weights/` e `firmware/esp32-s3-code/data/`.
+- **[v1.1](tensorflow_ocr/local/TF_ocr_wolosky_textocr_facebook_v1.1/TF_ocr_wolosky_textocr_facebook_v1.1.ipynb) e [v1.2](tensorflow_ocr/local/TF_ocr_wolosky_textocr_facebook_v1.2/TF_ocr_wolosky_textocr_facebook_v1.2.ipynb) (Épocas 6–15, RTX 3090):** continuações em **`float32` + TF32** com paridade exata Keras/TFLite FP32; o firmware original em `firmware/esp32-s3-code/data/` usou a **`v1.2`** Full INT8 (`38,55% CER` / `40,99% acc`).
 - **[v2_dgx](tensorflow_ocr/dgx/TF_ocr_wolosky_textocr_facebook_v2_dgx/TF_ocr_wolosky_textocr_facebook_v2_dgx.ipynb) (H100):** `EPOCHS = 40`, `PATIENCE_ES = 4`, `LR = 2e-3`, warmup 30% (12 épocas) — interrompido pelo early stopping na época 12 antes do cosine decay (melhor época 8: `43,28% CER`).
 - **[v3_dgx](tensorflow_ocr/dgx/TF_ocr_wolosky_textocr_facebook_v3_dgx/TF_ocr_wolosky_textocr_facebook_v3_dgx.ipynb) (H100, 40 épocas):** `BASE_LR = 5e-4` (`LR = 1e-3`), warmup 10% com guarda no early stopping. Atingiu `29,75% CER` / `51,88% acc` em FP32 (paridade exata), mas o INT8 degradou (`41,91% CER`) por overconfidence na `head_conv_2` (`range = [-715,5, 0,0]`, `scale = 2,81`, `zp = 127`).
 - **[v3.1_dgx_qat](tensorflow_ocr/dgx/TF_ocr_wolosky_textocr_facebook_v3.1_dgx_qat/TF_ocr_wolosky_textocr_facebook_v3.1_dgx_qat.ipynb) (H100, +5 épocas QAT nativo Keras 3):** fine-tuning com FakeQuant 8-bit STE + `LOGIT_L2 = 1e-4` a partir do checkpoint da `v3_dgx`. Gerou o **melhor FP32** (`29,61% CER` / `52,00% acc`) e cortou o range dos logits pela metade (`[-363,5, 0,0]`, INT8 `39,01% CER` / `37,28% acc`).
-- **[v4_dgx](tensorflow_ocr/dgx/TF_ocr_wolosky_textocr_facebook_v4_dgx/TF_ocr_wolosky_textocr_facebook_v4_dgx.ipynb) (Pendente de execução na DGX):** arquitetura redesenhada para **Full INT8 no ESP32-S3** — `MobileNetV2 α=1.0` truncada em `block_12_add` (`output_stride = 16`), entrada `48×384` (`24` steps CTC), vocabulário enxuto (ASCII + PT-BR), `ReLU6` na cabeça, `LOGIT_L2 = 1e-4`, `B = 128`, `CALIBRATION_SAMPLES = 2000`.
+- **[v4_dgx](tensorflow_ocr/dgx/TF_ocr_wolosky_textocr_facebook_v4_dgx/TF_ocr_wolosky_textocr_facebook_v4_dgx.ipynb)** foi integrada ao [firmware v4](firmware/esp32-s3-code-v4_dgx/README.md). Usa `MobileNetV2 α=1.0` truncada em `block_12_add` (`output_stride = 16`), entrada `48×384` (24 passos CTC), 122 classes, `ReLU6` na cabeça, `LOGIT_L2 = 1e-4`, `B = 128` e `CALIBRATION_SAMPLES = 2000`.
 
 | Experimento | `TF / TFLite FP32` (Loss / CER ↓ / Acc ↑) | `TFLite INT8` (Loss / CER ↓ / Acc ↑) | Logits INT8 (`scale` / `zp`) |
 |---|---|---|---|
@@ -178,6 +182,13 @@ O pós-processamento (decodificação das âncoras/grid e NMS) fica fora do graf
 | **`v3.1_dgx_qat` (+5 ép. QAT)** | **`22,2229` / `29,61%` / `52,00%`** *(QAT sim: `30,12%` / `51,64%`)* | `9,4741` / `39,01%` / `37,28%` | `1,43` / `127` |
 
 ## Firmware ESP32-S3 (`firmware/`)
+
+### v5 — YuNet-N INT8 e PP-OCRv6 W16A16
+
+- **Reconhecimento isolado no PC.** Nos [1.000 recortes comuns do TextOCR](experimentos_esp_dl/PP-OCRv6_tiny_rec_onnx/README.md), a v4 INT8 obteve 30,46% de CER e 50,50% de acerto exato. O PP-OCRv6 W16A16 simulado no ESP-PPQ obteve 24,75% e 58,70%, respectivamente.
+- **Integração em hardware.** A [v5](firmware/esp32-s3-code-v5_ppocrv6/README.md) executa o detector em TFLite Micro e o reconhecedor em ESP-DL 3.3.18. Com `MULTI_CORE` e letterbox, o reconhecimento levou em média 815,0 ms por recorte nas 226 caixas das oito imagens de teste. A análise visual identificou ganhos em textos panorâmicos e duplicações em algumas palavras.
+
+### Firmware Full INT8 original
 
 O projeto em [firmware/esp32-s3-code/](firmware/esp32-s3-code/README.md) executa o pipeline OCR completo **Full INT8** no **ESP32-S3 N16R8** (16 MB Flash, 8 MB PSRAM) com **TFLite Micro `v1.4.4`** e **ESP-NN dual-core**, carregando `yunet_n_detector_int8.tflite`, `ocr_recognizer_int8.tflite` e `ocr_config.json` do LittleFS de forma sequencial em PSRAM.
 

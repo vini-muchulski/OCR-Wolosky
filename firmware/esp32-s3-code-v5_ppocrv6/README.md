@@ -4,21 +4,21 @@ O ESP32-S3 N16R8 recebe uma imagem RGB por HTTP, detecta palavras com YuNet-N (T
 
 ## Gravação
 
-Na raiz do repositório, entre na pasta da v5. Confira `ssid` e `password` em [src/main.cpp](src/main.cpp). O projeto usa os componentes locais `../components/esp-nn` e `../components/tflite-lib` com os mesmos patches da v4.
+Em um clone novo, siga a seção [Prepare the checkout](../docs/QUICKSTART.md#prepare-the-checkout) para inicializar os submódulos e aplicar os patches da v4. Configure a rede da v5 em [src/main.cpp](src/main.cpp). O assembler incorpora `data/yunet_n_detector_int8.tflite`, `data/recognizer.espdl` e `data/ctc.bin` na aplicação. A v5 dispensa `uploadfs`.
+
+Se os arquivos do reconhecedor estiverem ausentes, conclua a [calibração e exportação W16A16](../../experimentos_esp_dl/PP-OCRv6_tiny_rec_onnx/README.md#reprodução). Em seguida, a partir da raiz do repositório, prepare os arquivos da placa.
 
 ```bash
 cd firmware/esp32-s3-code-v5_ppocrv6
+../../experimentos_esp_dl/PP-OCRv6_tiny_rec_onnx/venv/bin/python python/prepare_test.py
+```
+
+Com os arquivos disponíveis, execute na pasta da v5. Repita a limpeza do build ao trocar os modelos.
+
+```bash
 pio run -e esp32s3 -t clean
 pio run -e esp32s3 -t upload
 pio device monitor -b 115200
-```
-
-O assembler incorpora `data/yunet_n_detector_int8.tflite`, `data/recognizer.espdl` e `data/ctc.bin` na aplicação. Dispensa `uploadfs`. Repita a limpeza do build ao trocar os modelos.
-
-Se os dois arquivos do reconhecedor já foram gerados na etapa isolada, reutilize-os. Se estiverem ausentes, execute o comando abaixo antes da compilação. Ele usa os artefatos e a calibração do [experimento W16A16](../../experimentos_esp_dl/PP-OCRv6_tiny_rec_onnx/README.md).
-
-```bash
-../../experimentos_esp_dl/PP-OCRv6_tiny_rec_onnx/venv/bin/python python/prepare_test.py
 ```
 
 Se o CMake indicar `No module named 'yaml'`, instale PyYAML no Python do ESP-IDF indicado pelo log. Neste ambiente o comando é `uv pip install --python ~/.platformio/penv/.espidf-5.5.0/bin/python PyYAML`.
@@ -29,12 +29,16 @@ Em outro terminal na pasta da v5, substitua o IP pelo endereço exibido na seria
 
 ```bash
 export ESP32_IP=192.168.10.7
+export OUTPUT_IMAGE_DIR=python/results_letterbox
 curl "http://$ESP32_IP/status"
-uv run --with numpy --with requests --with opencv-python --with matplotlib python/teste_inferencia.py
+mkdir -p "$OUTPUT_IMAGE_DIR"
+uv run --with numpy --with requests --with opencv-python --with matplotlib python/teste_inferencia.py | tee "$OUTPUT_IMAGE_DIR/results.txt"
 ```
 
 - `GET /status` informa inicialização, dimensões dos tensores, memória e estado dual-core do detector.
 - `POST /predict_bin` recebe exatamente 1.228.800 bytes RGB uint8 (640×640×3), sem cabeçalho de imagem. Retorna JSON com tempos, hashes, memória e `detections[]` contendo `x1`, `y1`, `x2`, `y2`, `score` do detector e `text`. As coordenadas estão na escala de 640×640.
+
+O cliente aplica **letterbox** antes do envio. Redimensiona o maior lado para 640 px com interpolação bilinear, preserva a proporção e centraliza a imagem sobre fundo branco. Ao desenhar as caixas, desconta as margens e usa as dimensões efetivas do conteúdo. A placa recorta as palavras da imagem recebida. A variável `OUTPUT_IMAGE_DIR` separa o teste dos resultados anteriores em `python/results/`.
 
 ## Execução na placa
 
@@ -42,4 +46,80 @@ Os modelos são inicializados no boot e reutilizados em requisições sequenciai
 
 Para cada caixa, a placa redimensiona o recorte para altura 48 e largura proporcional limitada a 320, converte RGB para BGR, normaliza em INT16 (expoente −14) e completa a direita com zeros. A saída de 40 passos e 6.906 classes passa por CTC guloso. `recognizer_inference_us` inclui o preparo e a decodificação de todas as palavras.
 
-No teste isolado anterior, a placa e o simulador transcreveram `tudo`. A primeira inferência levou 903.383 µs e o CTC levou 17.301 µs, com entrada preparada no PC. A latência e a memória da integração HTTP ainda precisam ser medidas em hardware.
+## Resultados no ESP32-S3 N16R8
+
+Placa a 240 MHz, ESP-IDF 5.5.0, flash QIO de 16 MB e PSRAM octal de 8 MiB a 80 MHz. No teste isolado, a placa e o ESP-PPQ transcreveram `tudo` com entrada preparada no PC. A carga levou 93,9 ms, a inferência 903,4 ms e o CTC 17,3 ms.
+
+| Memória na integração HTTP | Bytes |
+|---|---:|
+| Modelo YuNet-N INT8 | 169.896 |
+| Modelo PP-OCRv6 W16A16 | 2.380.544 |
+| Arena do detector usada / reservada | 3.339.612 / 3.506.176 |
+| Tensores variáveis do ESP-DL | 558.880 |
+| PSRAM livre após inicialização | 2.622.860 |
+| PSRAM livre ao fim de cada requisição com letterbox | 2.530.560 |
+| SRAM interna livre nas oito respostas com letterbox | 158.703 a 158.771 |
+
+### Modos de execução do ESP-DL
+
+O primeiro teste usou redimensionamento direto para 640×640. Os tempos abaixo cobrem apenas a etapa de reconhecimento nas três imagens comuns aos três modos. A média por recorte divide o tempo acumulado pelas 87 detecções.
+
+| Modo | email (16) | enc_ufsc (11) | test (60) | Média por recorte |
+|---|---:|---:|---:|---:|
+| `SINGLE_CORE` | 15,063 s | 10,538 s | 56,175 s | 939,9 ms |
+| `AUTO` | 13,137 s | 9,393 s | 48,713 s | 818,9 ms |
+| `MULTI_CORE` | 13,057 s | 9,254 s | 48,437 s | 813,2 ms |
+
+O [reconhecedor](src/recognizer.cpp) usa `MULTI_CORE`. Nesse teste, o tempo caiu 13,49% em relação ao modo de um núcleo, com as mesmas transcrições. Nas oito imagens com redimensionamento direto, `AUTO` e `MULTI_CORE` produziram os mesmos textos e hashes do detector. A diferença foi de 816,3 para 808,7 ms por recorte (0,93%). Houve uma rodada por modo, insuficiente para estimar a variabilidade desse ganho.
+
+### Redimensionamento direto e letterbox
+
+As duas rodadas usaram `MULTI_CORE`, confiança mínima de 0,25 e NMS com IoU de 0,45. Os tempos de processamento incluem detecção, preparo e reconhecimento. A recepção via Wi-Fi é medida separadamente em `receive_us`.
+
+| Imagem | Caixas diretas → letterbox | Tempo direto → letterbox | Inspeção das transcrições com letterbox |
+|---|---:|---:|---|
+| `email.jpeg` | 16 → 16 | 15,79 → 15,92 s | Corrigiu `orabas.` para `brabas.` |
+| `enc_ufsc.png` | 11 → 12 | 11,99 → 12,76 s | Duplicou `Bacharelado` e ainda cortou o fim de `Computação` |
+| `image_livro_0.png` | 7 → 8 | 8,48 → 9,39 s | 8 de 8 palavras corretas |
+| `image_livro_1.png` | 4 → 5 | 6,11 → 7,07 s | Persistiu a fragmentação de `CONCEITOS` e `ASTRONOMIA` |
+| `image_livro_2.png` | 6 → 7 | 7,49 → 8,59 s | 7 de 7 palavras corretas, desconsiderando espaços extras |
+| `image_livro_3.png` | 76 → 86 | 63,68 → 72,50 s | Melhorou o título, mas persistiram fragmentos e repetições no corpo |
+| `image_livro_4.png` | 4 → 31 | 6,05 → 28,10 s | Recuperou as três linhas, com 28 de 31 termos exatos |
+| `test.png` | 60 → 61 | 51,21 → 52,03 s | Removeu a repetição na primeira linha, mas produziu `laz azy` |
+| **Total** | **184 → 226** | **170,80 → 206,36 s** | |
+
+O reconhecimento passou de 148,80 para 184,19 s no conjunto, ou de 808,7 para 815,0 ms por recorte. O aumento do tempo total acompanha as 42 caixas adicionais. Algumas caixas contêm fragmentos ou duplicações, portanto a contagem sozinha não mede acurácia. A avaliação visual motivou manter o letterbox no cliente. Ainda falta medir CER e acerto exato de ponta a ponta nas oito imagens.
+
+## Confiança e NMS no PC
+
+O [comparador](python/compare_thresholds.py) executa o YuNet-N INT8 uma vez por imagem e reaproveita as saídas nas quatro configurações. A ordenação seleciona até 1.000 candidatos antes do NMS e mantém até 256 caixas, como no firmware.
+
+| Painel | Confiança mínima | IoU do NMS | Caixas nas oito imagens |
+|---|---:|---:|---:|
+| Ref | 0,25 | 0,45 | 226 |
+| A | 0,35 | 0,45 | 217 |
+| B | 0,25 | 0,35 | 216 |
+| C | 0,35 | 0,35 | 212 |
+
+As contagens foram lidas nas grades de `python/results_thresholds/`. Quatro imagens mantiveram a mesma contagem em todos os painéis. Foram 16 caixas em `email`, 8 em `image_livro_0`, 7 em `image_livro_2` e 31 em `image_livro_4`. As outras quatro variaram da seguinte forma.
+
+| Imagem | ESP32-S3 (Ref) | PC (Ref) | PC (A) | PC (B) | PC (C) |
+|---|---:|---:|---:|---:|---:|
+| `enc_ufsc.png` | 12 | 12 | 11 | 11 | 11 |
+| `image_livro_1.png` | 5 | 5 | 4 | 4 | 4 |
+| `image_livro_3.png` | 86 | 85 | 78 | 79 | 75 |
+| `test.png` | 61 | 62 | 62 | 60 | 60 |
+
+Os painéis A, B e C eliminaram a caixa duplicada de `Bacharelado`. O corte em `Computação` e a fragmentação de `ASTRONOMIA` persistiram. A configuração C removeu 14 caixas no PC. Essa redução pode incluir palavras válidas. O teste avaliou apenas a detecção.
+
+**A referência soma 226 caixas nos dois ambientes, mas diverge em duas imagens.** O PC detectou uma caixa a menos em `image_livro_3.png` e uma a mais em `test.png`. As grades não registram os hashes. Antes de alterar os limiares do firmware, é preciso conferir a entrada e as saídas do detector nessas imagens e avaliar as transcrições na placa.
+
+### Reprodução
+
+Na pasta da v5, sem a placa conectada, execute o comando abaixo.
+
+```bash
+uv run --python 3.11 --with ai-edge-litert==2.5.0 --with numpy --with opencv-python --with matplotlib --with requests python/compare_thresholds.py
+```
+
+O script salva grades 2×2 em `python/results_thresholds/`. Se existir `python/results_letterbox/results.txt`, ele compara a contagem de referência e os hashes de entrada e das saídas `cls`, `bbox` e `obj` com o log da placa. A última coluna do terminal informa quais campos divergiram.
