@@ -1,0 +1,434 @@
+WiFi conectado! IP: 192.168.10.13 Porta: 80
+=== Inicializando OCR-Wolosky YuNet-N INT8 + PP-OCRv6 W16A16 ===
+Detector validado | modelo=169896 B | arena=3339612/3506176 B
+=== Inicialização concluída ===
+Free heap (geral): 2819255 bytes
+Free PSRAM: 2622860 bytes
+Free INTERNAL: 196395 bytes
+Largest PSRAM block: 2555904 bytes
+=== Servidor HTTP iniciado ===
+I (5105) main_task: Returned from app_main()
+I (63325) wifi:<ba-add>idx:1 (ifx:0, 74:6f:88:ef:1f:27), tid:7, ssn:0, winSize:64
+I (69425) wifi:<ba-del>idx:0, tid:6
+I (69425) wifi:<ba-add>idx:0 (ifx:0, 74:6f:88:ef:1f:27), tid:0, ssn:3, winSize:64
+RX ok em 1488236 us
+OCR OK | det=16 | det_inf=2.519s | rec_inf=15.063s | total=17.811s | psram_free=2530560
+RX ok em 982697 us
+OCR OK | det=11 | det_inf=2.525s | rec_inf=10.538s | total=13.292s | psram_free=2530560
+RX ok em 2022216 us
+OCR OK | det=60 | det_inf=2.521s | rec_inf=56.175s | total=58.939s | psram_free=2530560
+
+
+
+vini_muchulski@vini-muchulski:~/Documents/GitHub_repos/OCR-Wolosky/firmware/esp32-s3-code-v5_ppocrv6$ uv run --with numpy --with requests --with opencv-python --with matplotlib python/teste_inferencia.py
+WARNING: CPU random generator seem to be failing, disabling hardware random number generation
+WARNING: RDRND generated: 0xffffffff 0xffffffff 0xffffffff 0xffffffff
+
+Imagem: email.jpeg
+{
+  "success": true,
+  "input_width": 640,
+  "input_height": 640,
+  "num_detections": 16,
+  "input_fnv1a": "ec0f2135",
+  "cls_fnv1a": "26b96071",
+  "bbox_fnv1a": "37b0692d",
+  "obj_fnv1a": "0e59210e",
+  "receive_us": 1488236,
+  "detector_load_us": 0,
+  "input_copy_us": 200387,
+  "detector_inference_us": 2519109,
+  "detector_postprocess_us": 29260,
+  "recognizer_load_us": 0,
+  "recognizer_inference_us": 15062510,
+  "total_processing_us": 17811280,
+  "detector_arena_used": 3339612,
+  "detector_arena_capacity": 3506176,
+  "recognizer_arena_used": 558880,
+  "recognizer_arena_capacity": 558880,
+  "detector_model_bytes": 169896,
+  "recognizer_model_bytes": 2380544,
+  "internal_free": 158775,
+  "psram_free": 2530560
+}
+  L01: Coe Lira, tudo certo?
+  L02: Então, eu queria te dar um aviso.
+  L03: Essas aulas tão orabas.
+  L04: Abração
+Resultado: /home/vini_muchulski/Documents/GitHub_repos/OCR-Wolosky/firmware/esp32-s3-code-v5_ppocrv6/python/results/email_ocr_esp32.png
+
+Imagem: enc_ufsc.png
+{
+  "success": true,
+  "input_width": 640,
+  "input_height": 640,
+  "num_detections": 11,
+  "input_fnv1a": "d58d4009",
+  "cls_fnv1a": "85406c26",
+  "bbox_fnv1a": "958e8b38",
+  "obj_fnv1a": "53f01f28",
+  "receive_us": 982697,
+  "detector_load_us": 0,
+  "input_copy_us": 200377,
+  "detector_inference_us": 2525175,
+  "detector_postprocess_us": 28738,
+  "recognizer_load_us": 0,
+  "recognizer_inference_us": 10538018,
+  "total_processing_us": 13292322,
+  "detector_arena_used": 3339612,
+  "detector_arena_capacity": 3506176,
+  "recognizer_arena_used": 558880,
+  "recognizer_arena_capacity": 558880,
+  "detector_model_bytes": 169896,
+  "recognizer_model_bytes": 2380544,
+  "internal_free": 158795,
+  "psram_free": 2530560
+}
+  L01: Engenharia da
+  L02: Computaçä
+  L03: Bacharelado
+  L04: Universidade Federal de Santa Catarina
+  L05: Araranguá
+  L06: 2026
+Resultado: /home/vini_muchulski/Documents/GitHub_repos/OCR-Wolosky/firmware/esp32-s3-code-v5_ppocrv6/python/results/enc_ufsc_ocr_esp32.png
+
+Imagem: test.png
+{
+  "success": true,
+  "input_width": 640,
+  "input_height": 640,
+  "num_detections": 60,
+  "input_fnv1a": "3fc03975",
+  "cls_fnv1a": "743766b9",
+  "bbox_fnv1a": "f2a64c34",
+  "obj_fnv1a": "5e1c1f5d",
+  "receive_us": 2022216,
+  "detector_load_us": 0,
+  "input_copy_us": 200783,
+  "detector_inference_us": 2520963,
+  "detector_postprocess_us": 43144,
+  "recognizer_load_us": 0,
+  "recognizer_inference_us": 56174575,
+  "total_processing_us": 58939480,
+  "detector_arena_used": 3339612,
+  "detector_arena_capacity": 3506176,
+  "recognizer_arena_used": 558880,
+  "recognizer_arena_capacity": 558880,
+  "detector_model_bytes": 169896,
+  "recognizer_model_bytes": 2380544,
+  "internal_free": 158795,
+  "psram_free": 2530560
+}
+  L01: This nis is a lot of 12 a lot of 12 point text to test the
+  L02: ocr code and see if it works on all types
+  L03: of file format.
+  L04: The quick brown dog jumped over the
+  L05: lazy fox. The quick brown dog jumped
+  L06: over the lazy fox. The quick brown dog
+  L07: jumped over the lazy fox. The quick
+  L08: brown dog jumped over the azy fox.
+Resultado: /home/vini_muchulski/Documents/GitHub_repos/OCR-Wolosky/firmware/esp32-s3-code-v5_ppocrv6/python/results/test_ocr_esp32.png
+vini_muchulski@vini-muchulski:~/Documents/GitHub_repos/OCR-Wolosky/firmware/esp32-s3-code-v5_ppocrv6$ 
+
+
+--with opencv-python --with matplotlib python/teste_inferencia.py
+WARNING: CPU random generator seem to be failing, disabling hardware random number generation
+WARNING: RDRND generated: 0xffffffff 0xffffffff 0xffffffff 0xffffffff
+
+Imagem: email.jpeg
+{
+  "success": true,
+  "input_width": 640,
+  "input_height": 640,
+  "num_detections": 16,
+  "input_fnv1a": "ec0f2135",
+  "cls_fnv1a": "26b96071",
+  "bbox_fnv1a": "37b0692d",
+  "obj_fnv1a": "0e59210e",
+  "receive_us": 2240945,
+  "detector_load_us": 0,
+  "input_copy_us": 200506,
+  "detector_inference_us": 2533429,
+  "detector_postprocess_us": 29261,
+  "recognizer_load_us": 0,
+  "recognizer_inference_us": 13137128,
+  "total_processing_us": 15900339,
+  "detector_arena_used": 3339612,
+  "detector_arena_capacity": 3506176,
+  "recognizer_arena_used": 558880,
+  "recognizer_arena_capacity": 558880,
+  "detector_model_bytes": 169896,
+  "recognizer_model_bytes": 2380544,
+  "internal_free": 158771,
+  "psram_free": 2530560
+}
+  L01: Coe Lira, tudo certo?
+  L02: Então, eu queria te dar um aviso.
+  L03: Essas aulas tão orabas.
+  L04: Abração
+Resultado: /home/vini_muchulski/Documents/GitHub_repos/OCR-Wolosky/firmware/esp32-s3-code-v5_ppocrv6/python/results/email_ocr_esp32.png
+
+Imagem: enc_ufsc.png
+{
+  "success": true,
+  "input_width": 640,
+  "input_height": 640,
+  "num_detections": 11,
+  "input_fnv1a": "d58d4009",
+  "cls_fnv1a": "85406c26",
+  "bbox_fnv1a": "958e8b38",
+  "obj_fnv1a": "53f01f28",
+  "receive_us": 821777,
+  "detector_load_us": 0,
+  "input_copy_us": 200864,
+  "detector_inference_us": 2526866,
+  "detector_postprocess_us": 30073,
+  "recognizer_load_us": 0,
+  "recognizer_inference_us": 9393145,
+  "total_processing_us": 12150962,
+  "detector_arena_used": 3339612,
+  "detector_arena_capacity": 3506176,
+  "recognizer_arena_used": 558880,
+  "recognizer_arena_capacity": 558880,
+  "detector_model_bytes": 169896,
+  "recognizer_model_bytes": 2380544,
+  "internal_free": 158771,
+  "psram_free": 2530560
+}
+  L01: Engenharia da
+  L02: Computaçä
+  L03: Bacharelado
+  L04: Universidade Federal de Santa Catarina
+  L05: Araranguá
+  L06: 2026
+Resultado: /home/vini_muchulski/Documents/GitHub_repos/OCR-Wolosky/firmware/esp32-s3-code-v5_ppocrv6/python/results/enc_ufsc_ocr_esp32.png
+
+Imagem: image_livro_0.png
+{
+  "success": true,
+  "input_width": 640,
+  "input_height": 640,
+  "num_detections": 7,
+  "input_fnv1a": "d148673c",
+  "cls_fnv1a": "82f5470f",
+  "bbox_fnv1a": "e65e01c1",
+  "obj_fnv1a": "6c15ba77",
+  "receive_us": 1084742,
+  "detector_load_us": 0,
+  "input_copy_us": 200362,
+  "detector_inference_us": 2481414,
+  "detector_postprocess_us": 28449,
+  "recognizer_load_us": 0,
+  "recognizer_inference_us": 5855385,
+  "total_processing_us": 8565624,
+  "detector_arena_used": 3339612,
+  "detector_arena_capacity": 3506176,
+  "recognizer_arena_used": 558880,
+  "recognizer_arena_capacity": 558880,
+  "detector_model_bytes": 169896,
+  "recognizer_model_bytes": 2380544,
+  "internal_free": 158767,
+  "psram_free": 2530560
+}
+  L01: Fronteira d da
+  L02: Engenharia 
+  L03: Cieências s Ambientais
+  L04: Perspectivas nutidicilinares
+Resultado: /home/vini_muchulski/Documents/GitHub_repos/OCR-Wolosky/firmware/esp32-s3-code-v5_ppocrv6/python/results/image_livro_0_ocr_esp32.png
+
+Imagem: image_livro_1.png
+{
+  "success": true,
+  "input_width": 640,
+  "input_height": 640,
+  "num_detections": 4,
+  "input_fnv1a": "b89ee744",
+  "cls_fnv1a": "a6630110",
+  "bbox_fnv1a": "b2b5a583",
+  "obj_fnv1a": "c4e64b2d",
+  "receive_us": 2434186,
+  "detector_load_us": 0,
+  "input_copy_us": 200758,
+  "detector_inference_us": 2521727,
+  "detector_postprocess_us": 29214,
+  "recognizer_load_us": 0,
+  "recognizer_inference_us": 3419535,
+  "total_processing_us": 6171250,
+  "detector_arena_used": 3339612,
+  "detector_arena_capacity": 3506176,
+  "recognizer_arena_used": 558880,
+  "recognizer_arena_capacity": 558880,
+  "detector_model_bytes": 169896,
+  "recognizer_model_bytes": 2380544,
+  "internal_free": 158723,
+  "psram_free": 2530560
+}
+  L01: CONCEI ONCEITOS DE
+  L02: ASTRONO RONOMIA
+Resultado: /home/vini_muchulski/Documents/GitHub_repos/OCR-Wolosky/firmware/esp32-s3-code-v5_ppocrv6/python/results/image_livro_1_ocr_esp32.png
+
+Imagem: image_livro_2.png
+{
+  "success": true,
+  "input_width": 640,
+  "input_height": 640,
+  "num_detections": 6,
+  "input_fnv1a": "08e60f24",
+  "cls_fnv1a": "c4fcfcf1",
+  "bbox_fnv1a": "266a16af",
+  "obj_fnv1a": "76b774f5",
+  "receive_us": 1847073,
+  "detector_load_us": 0,
+  "input_copy_us": 200523,
+  "detector_inference_us": 2502748,
+  "detector_postprocess_us": 29523,
+  "recognizer_load_us": 0,
+  "recognizer_inference_us": 5072449,
+  "total_processing_us": 7805257,
+  "detector_arena_used": 3339612,
+  "detector_arena_capacity": 3506176,
+  "recognizer_arena_used": 558880,
+  "recognizer_arena_capacity": 558880,
+  "detector_model_bytes": 169896,
+  "recognizer_model_bytes": 2380544,
+  "internal_free": 158775,
+  "psram_free": 2530560
+}
+  L01: ntelignina Astiical
+  L02: nas ciéncias sd Dadls Dados
+Resultado: /home/vini_muchulski/Documents/GitHub_repos/OCR-Wolosky/firmware/esp32-s3-code-v5_ppocrv6/python/results/image_livro_2_ocr_esp32.png
+
+Imagem: image_livro_3.png
+{
+  "success": true,
+  "input_width": 640,
+  "input_height": 640,
+  "num_detections": 76,
+  "input_fnv1a": "40ed158a",
+  "cls_fnv1a": "00750d6b",
+  "bbox_fnv1a": "c58abfdf",
+  "obj_fnv1a": "3599105d",
+  "receive_us": 1596221,
+  "detector_load_us": 0,
+  "input_copy_us": 200365,
+  "detector_inference_us": 2530434,
+  "detector_postprocess_us": 42453,
+  "recognizer_load_us": 0,
+  "recognizer_inference_us": 61270143,
+  "total_processing_us": 64043410,
+  "detector_arena_used": 3339612,
+  "detector_arena_capacity": 3506176,
+  "recognizer_arena_used": 558880,
+  "recognizer_arena_capacity": 558880,
+  "detector_model_bytes": 169896,
+  "recognizer_model_bytes": 2380544,
+  "internal_free": 158791,
+  "psram_free": 2530560
+}
+  L01: 20 Concetos de Astronomia
+  L02: ano niciava-s se em 25 de ezembro, e 0 ano do nasci asciment to
+  L03: passou a a se chamar ano da Era Crista. 0 aRO imediatamente ante"
+  L04: N N
+  L05: rior esignava-se se como ano antes de Cristo 11 a.C); não existia
+  L06: 0 ano 0. rimeiro secul (a55OCi açao de 100 ano5 sucessivos termi
+  L07: nou em 25 de dezemb 0 de 100 d.C. 0 ano utilizado COMO padr ao era
+  L08: 0 Ju ano.
+Resultado: /home/vini_muchulski/Documents/GitHub_repos/OCR-Wolosky/firmware/esp32-s3-code-v5_ppocrv6/python/results/image_livro_3_ocr_esp32.png
+
+Imagem: image_livro_4.png
+{
+  "success": true,
+  "input_width": 640,
+  "input_height": 640,
+  "num_detections": 4,
+  "input_fnv1a": "dda929c1",
+  "cls_fnv1a": "951f91e5",
+  "bbox_fnv1a": "a95619ff",
+  "obj_fnv1a": "9eeab3da",
+  "receive_us": 782602,
+  "detector_load_us": 0,
+  "input_copy_us": 200245,
+  "detector_inference_us": 2536784,
+  "detector_postprocess_us": 28670,
+  "recognizer_load_us": 0,
+  "recognizer_inference_us": 3343000,
+  "total_processing_us": 6108713,
+  "detector_arena_used": 3339612,
+  "detector_arena_capacity": 3506176,
+  "recognizer_arena_used": 558880,
+  "recognizer_arena_capacity": 558880,
+  "detector_model_bytes": 169896,
+  "recognizer_model_bytes": 2380544,
+  "internal_free": 158751,
+  "psram_free": 2530560
+}
+  L01: a A a ae l rees CATNe
+Resultado: /home/vini_muchulski/Documents/GitHub_repos/OCR-Wolosky/firmware/esp32-s3-code-v5_ppocrv6/python/results/image_livro_4_ocr_esp32.png
+
+Imagem: test.png
+{
+  "success": true,
+  "input_width": 640,
+  "input_height": 640,
+  "num_detections": 60,
+  "input_fnv1a": "3fc03975",
+  "cls_fnv1a": "743766b9",
+  "bbox_fnv1a": "f2a64c34",
+  "obj_fnv1a": "5e1c1f5d",
+  "receive_us": 2218769,
+  "detector_load_us": 0,
+  "input_copy_us": 200924,
+  "detector_inference_us": 2512749,
+  "detector_postprocess_us": 42976,
+  "recognizer_load_us": 0,
+  "recognizer_inference_us": 48713409,
+  "total_processing_us": 51470073,
+  "detector_arena_used": 3339612,
+  "detector_arena_capacity": 3506176,
+  "recognizer_arena_used": 558880,
+  "recognizer_arena_capacity": 558880,
+  "detector_model_bytes": 169896,
+  "recognizer_model_bytes": 2380544,
+  "internal_free": 158755,
+  "psram_free": 2530560
+}
+  L01: This nis is a lot of 12 a lot of 12 point text to test the
+  L02: ocr code and see if it works on all types
+  L03: of file format.
+  L04: The quick brown dog jumped over the
+  L05: lazy fox. The quick brown dog jumped
+  L06: over the lazy fox. The quick brown dog
+  L07: jumped over the lazy fox. The quick
+  L08: brown dog jumped over the azy fox.
+Resultado: /home/vini_muchulski/Documents/GitHub_repos/OCR-Wolosky/firmware/esp32-s3-code-v5_ppocrv6/python/results/test_ocr_esp32.png
+
+
+WiFi conectado! IP: 192.168.10.13 Porta: 80
+=== Inicializando OCR-Wolosky YuNet-N INT8 + PP-OCRv6 W16A16 ===
+Detector validado | modelo=169896 B | arena=3339612/3506176 B
+=== Inicialização concluída ===
+Free heap (geral): 2819275 bytes
+Free PSRAM: 2622860 bytes
+Free INTERNAL: 196415 bytes
+Largest PSRAM block: 2555904 bytes
+=== Servidor HTTP iniciado ===
+I (5205) main_task: Returned from app_main()
+I (14055) wifi:<ba-add>idx:1 (ifx:0, 74:6f:88:ef:1f:27), tid:0, ssn:0, winSize:64
+RX ok em 2240945 us
+OCR OK | det=16 | det_inf=2.533s | rec_inf=13.137s | total=15.900s | psram_free=2530560
+RX ok em 821777 us
+OCR OK | det=11 | det_inf=2.527s | rec_inf=9.393s | total=12.151s | psram_free=2530560
+RX ok em 1084742 us
+OCR OK | det=7 | det_inf=2.481s | rec_inf=5.855s | total=8.566s | psram_free=2530560
+RX ok em 2434186 us
+OCR OK | det=4 | det_inf=2.522s | rec_inf=3.420s | total=6.171s | psram_free=2530560
+RX ok em 1847073 us
+OCR OK | det=6 | det_inf=2.503s | rec_inf=5.072s | total=7.805s | psram_free=2530560
+RX ok em 1596221 us
+OCR OK | det=76 | det_inf=2.530s | rec_inf=61.270s | total=64.043s | psram_free=2530560
+RX ok em 782602 us
+OCR OK | det=4 | det_inf=2.537s | rec_inf=3.343s | total=6.109s | psram_free=2530560
+RX ok em 2218769 us
+OCR OK | det=60 | det_inf=2.513s | rec_inf=48.713s | total=51.470s | psram_free=2530560
+
+
