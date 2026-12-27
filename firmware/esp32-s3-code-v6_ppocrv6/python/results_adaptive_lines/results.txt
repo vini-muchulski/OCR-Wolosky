@@ -1,0 +1,81 @@
+ESP32-S3 | PP-OCRv6 DET 512×512 W8A8 | REC 48×320 W16A16
+
+Imagem: email.jpeg
+4 linhas | 4 recortes | RX 1.209 s | DET 4.140 s | REC 3.455 s | OCR 7.731 s
+Mapa 650ab0b3 | PSRAM livre/mín. 222880/222236 B | maior bloco 192512 B | SRAM mín. 131659 B
+Hash do mapa vs. referência offline: OK
+  L01 [1×]: Coe Lira, tudo certo?
+  L02 [1×]: Então, eu queria te dar um aviso.
+  L03 [1×]: Essas aulas tão brabas.
+  L04 [1×]: Abraçãol
+Resultado: python/results_adaptive_lines/email_ocr_esp32.png
+
+Imagem: enc_ufsc.png
+7 linhas | 8 recortes | RX 1.964 s | DET 4.133 s | REC 6.761 s | OCR 11.061 s
+Mapa 7595318e | PSRAM livre/mín. 222880/222236 B | maior bloco 192512 B | SRAM mín. 131659 B
+  L01 [1×]: Engenharia da
+  L02 [1×]: Computação
+  L03 [1×]: Bacharelado
+  L04 [1×]: ★★★★
+  L05 [2×]: Universidade Federal de Santa Catarina
+  L06 [1×]: Araranguá
+  L07 [1×]: 2026
+Resultado: python/results_adaptive_lines/enc_ufsc_ocr_esp32.png
+
+Imagem: image_livro_0.png
+4 linhas | 4 recortes | RX 0.649 s | DET 4.144 s | REC 3.424 s | OCR 7.724 s
+Mapa de7b8c0e | PSRAM livre/mín. 222880/222236 B | maior bloco 192512 B | SRAM mín. 131659 B
+  L01 [1×]: Fronteiras da
+  L02 [1×]: Engenharia e
+  L03 [1×]: Ciências Ambientais
+  L04 [1×]: Perspectivas multidisciplinares
+Resultado: python/results_adaptive_lines/image_livro_0_ocr_esp32.png
+
+Imagem: image_livro_1.png
+2 linhas | 2 recortes | RX 1.273 s | DET 4.139 s | REC 1.708 s | OCR 5.997 s
+Mapa dd8e7041 | PSRAM livre/mín. 222880/222236 B | maior bloco 192512 B | SRAM mín. 131659 B
+  L01 [1×]: CONCEITOS DE
+  L02 [1×]: ASTRONOMIA
+Resultado: python/results_adaptive_lines/image_livro_1_ocr_esp32.png
+
+Imagem: image_livro_2.png
+2 linhas | 2 recortes | RX 1.136 s | DET 4.150 s | REC 1.720 s | OCR 6.018 s
+Mapa ec46d9cf | PSRAM livre/mín. 222880/222236 B | maior bloco 192512 B | SRAM mín. 131659 B
+  L01 [1×]: A Inteligência Artificial
+  L02 [1×]: nas Ciências de Dados
+Resultado: python/results_adaptive_lines/image_livro_2_ocr_esp32.png
+
+Imagem: image_livro_3.png
+8 linhas | 18 recortes | RX 0.587 s | DET 4.127 s | REC 14.975 s | OCR 19.254 s
+Mapa 4b78f85e | PSRAM livre/mín. 222880/222236 B | maior bloco 192512 B | SRAM mín. 131659 B
+  L01 [1×]: 20
+  L02 [1×]: Conceitos de Astronomia
+  L03 [3×]: O ano iniclava-se em 25 de dezembro, e o ano do nascimento
+  L04 [3×]: passou a se chamar ano 1 da Era Cristā. O ano imediatamente ante-
+  L05 [3×]: rior designava-se como ano 1 antes de Cristo (1 a.C); não existia
+  L06 [3×]: o ano 0. O primeiro sEculo (associação de 100 anos sucessivos) termi
+  L07 [3×]: noy em 25 de dezembro de 100 d.C. 0 ano utilizado como padrão era
+  L08 [1×]: o Juliano.
+Resultado: python/results_adaptive_lines/image_livro_3_ocr_esp32.png
+
+Imagem: image_livro_4.png
+3 linhas | 6 recortes | RX 0.524 s | DET 4.155 s | REC 5.198 s | OCR 9.492 s
+Mapa 8dccf3cf | PSRAM livre/mín. 222880/222236 B | maior bloco 192512 B | SRAM mín. 131659 B
+  L01 [2×]: Redes Neris owolucionis CNs o ma variante das redes neurais
+  L02 [3×]: projetadas especificamente para processar dados que têm uma estrutura de grade,
+  L03 [1×]:  r   o ie a ie 
+Resultado: python/results_adaptive_lines/image_livro_4_ocr_esp32.png
+
+Imagem: test.png
+8 linhas | 15 recortes | RX 1.764 s | DET 4.148 s | REC 12.682 s | OCR 17.026 s
+Mapa 8cb6036b | PSRAM livre/mín. 222880/222236 B | maior bloco 192512 B | SRAM mín. 131659 B
+  L01 [2×]: This is a lot of 12 point text to test the
+  L02 [2×]: ocr code and see if it works on all types
+  L03 [1×]: of file format.
+  L04 [2×]: The quick brown dog jumped over the
+  L05 [2×]: lazy fox. The quick brown dog jumped
+  L06 [2×]: over the lazy fox. The quick brown dog
+  L07 [2×]: jumped over the lazy fox. The quick
+  L08 [2×]: brown dog jumped over the lazy fox.
+Resultado: python/results_adaptive_lines/test_ocr_esp32.png
+Total | 8 imagens | 38 linhas | 59 recortes | OCR 84.303 s
