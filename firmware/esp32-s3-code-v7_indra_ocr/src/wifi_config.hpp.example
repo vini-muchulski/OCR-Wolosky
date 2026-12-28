@@ -1,0 +1,4 @@
+#pragma once
+
+constexpr char kWifiSsid[] = "NOME_DA_REDE";
+constexpr char kWifiPassword[] = "SENHA_DA_REDE";
