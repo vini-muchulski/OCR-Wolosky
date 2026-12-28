@@ -110,8 +110,8 @@ def profile(graph, shapes, types, constants):
     return peaks
 
 
-def inspect(name, dimensions):
-    path = SOURCE / f"{name}.onnx"
+def inspect(name, dimensions, path=None):
+    path = path or SOURCE / f"{name}.onnx"
     model = onnx.load(path)
     onnx.checker.check_model(model)
     inferred = onnx.shape_inference.infer_shapes(model).graph
@@ -125,9 +125,12 @@ def inspect(name, dimensions):
         if name == "det":
             feed = {"x": np.zeros((1, 1, dim, dim), dtype=np.float32)}
         else:
-            height = session.get_inputs()[0].shape[2]
-            feed = {"x": np.zeros((1, 1, height, dim), dtype=np.float32),
-                    "widths": np.array([dim], dtype=np.int64)}
+            inputs = {v.name: v.shape for v in session.get_inputs()}
+            feed = {"x": np.zeros((1, 1, inputs["x"][2], dim), dtype=np.float32)}
+            if "mask" in inputs:
+                feed["mask"] = np.ones(inputs["mask"], dtype=np.float32)
+            else:
+                feed["widths"] = np.array([dim], dtype=np.int64)
         measured = session.run(outputs, feed)
         shapes = {key: array.shape for key, array in feed.items()}
         shapes.update((key, tuple(map(int, shape))) for key, shape in zip(names, measured))
