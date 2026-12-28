@@ -11,6 +11,8 @@
 #include "esp_heap_caps.h"
 #include "esp_timer.h"
 #include "pipeline.hpp"
+#include "rec_mask.hpp"
+#include "det_resize.hpp"
 
 extern "C" const char indra_model[];
 extern "C" const int16_t indra_test[];
@@ -64,14 +66,18 @@ void compare(const int16_t *actual, const int16_t *expected, int count, int step
   printf("INT16 | diferentes=%d/%d | MAE=%.6f | max=%d\n", different, count, double(sum) / count, maximum);
   if (steps)
   {
-    int errors = 0;
+    int errors = 0, blanks = 0, expected_blanks = 0;
     for (int i = 0; i < steps; ++i)
     {
       const auto *a = actual + i * 1698;
       const auto *b = expected + i * 1698;
-      errors += (std::max_element(a, a + 1698) - a) != (std::max_element(b, b + 1698) - b);
+      const int id = std::max_element(a, a + 1698) - a;
+      const int ref = std::max_element(b, b + 1698) - b;
+      errors += id != ref;
+      blanks += id == 0;
+      expected_blanks += ref == 0;
     }
-    printf("REC | argmax divergente=%d/%d\n", errors, steps);
+    printf("REC | argmax divergente=%d/%d | blank ESP32=%d ESP-PPQ=%d\n", errors, steps, blanks, expected_blanks);
   }
 }
 
@@ -83,15 +89,42 @@ struct Probe
 };
 static_assert(sizeof(Probe) == 1048);
 
-void trace_detector(dl::Model &model)
+uint32_t probe_bytes()
+{
+  uint32_t bytes;
+  std::memcpy(&bytes, indra_extra + 12, sizeof(bytes));
+  return bytes;
+}
+
+void print_reading(const int16_t *actual, const int16_t *reference, int steps)
+{
+  const char *vocab = indra_extra + 16 + probe_bytes();
+  Line a{}, b{};
+  decode_ctc(a, vocab, actual, steps);
+  decode_ctc(b, vocab, reference, steps);
+  printf("REC | ESP-PPQ='%s' (%.4f) | ESP32-S3='%s' (%.4f) | texto igual=%s\n",
+         b.text.c_str(), b.confidence, a.text.c_str(), a.confidence, a.text == b.text ? "SIM" : "NAO");
+}
+
+void trace_model(dl::Model &model, bool rec)
 {
   auto *x = model.get_input("x");
   dl::TensorBase input(x->get_shape(), indra_test, -14, dl::DATA_TYPE_INT16, false);
   std::map<std::string, dl::TensorBase *> inputs{{"x", &input}};
+  const auto *mask_data = indra_test + x->get_size();
+  dl::TensorBase mask({1, 1, 160}, mask_data, -14, dl::DATA_TYPE_INT16, false);
+  if (rec)
+    inputs.emplace("mask", &mask);
+  const auto *expected = mask_data + (rec ? 160 : 0);
+  const int steps = rec ? std::count(mask_data, expected, 16384) : 0;
+  indra::valid_steps = steps;
+  auto *out = model.get_output(rec ? "logits" : "raw");
   model.run(inputs, dl::RUNTIME_MODE_SINGLE_CORE);
-  printf("DET SINGLE_CORE | ");
-  compare(model.get_output("raw")->get_element_ptr<int16_t>(), indra_test + 512 * 512, 256 * 256 * 3, 0);
-  for (size_t pos = 16; pos + sizeof(Probe) <= indra_extra_size; pos += sizeof(Probe))
+  printf("%s SINGLE_CORE | ", rec ? "REC" : "DET");
+  compare(out->get_element_ptr<int16_t>(), expected, out->get_size(), steps);
+  if (rec)
+    print_reading(out->get_element_ptr<int16_t>(), expected, steps);
+  for (size_t pos = 16; pos + sizeof(Probe) <= 16 + probe_bytes(); pos += sizeof(Probe))
   {
     const auto &probe = *reinterpret_cast<const Probe *>(indra_extra + pos);
     auto *tensor = model.get_intermediate(probe.name);
@@ -110,10 +143,18 @@ void trace_detector(dl::Model &model)
       continue;
     }
     model.run(inputs, dl::RUNTIME_MODE_MULTI_CORE, {{probe.name, &capture}});
+    if (rec && std::strcmp(probe.name, "_1c8") == 0 && probe.count == 56 * 160)
+    {
+      int nonzero = 0;
+      for (int c = 0; c < 56; ++c)
+        for (int t = steps; t < 160; ++t)
+          nonzero += data[c * 160 + t] != 0;
+      printf("REC _1c8 | padding nao nulo=%d/%d\n", nonzero, 56 * (160 - steps));
+    }
     int16_t sample[512];
     for (int i = 0; i < 512; ++i)
       sample[i] = data[(i * 7919 + 17) % probe.count];
-    printf("DET MULTI_CORE %s exp=%d | ", probe.name, int(probe.exponent));
+    printf("%s MULTI_CORE %s exp=%d | ", rec ? "REC" : "DET", probe.name, int(probe.exponent));
     compare(sample, probe.expected, 512, 0);
   }
 }
@@ -142,6 +183,7 @@ void benchmark(dl::Model &model, const int16_t *fixture, size_t bytes)
   const auto *mask_data = fixture + x->get_size();
   const auto *expected = mask_data + (rec ? mask->get_size() : 0);
   const int steps = rec ? std::count(mask_data, expected, 16384) : 0;
+  indra::valid_steps = steps;
   printf("%s W16A16 | email.jpeg | MULTI_CORE\n", rec ? "REC L01" : "DET");
   int64_t total = 0;
   for (int i = 1; i <= 4; ++i)
@@ -159,27 +201,33 @@ void benchmark(dl::Model &model, const int16_t *fixture, size_t bytes)
     compare(out->get_element_ptr<int16_t>(), expected, out->get_size(), steps);
   }
   printf("Media sem aquecimento (3 execucoes): %" PRId64 " us\n", total / 3);
-  if (rec && indra_extra_size > 16)
-  {
-    Line actual{}, reference{};
-    decode_ctc(actual, indra_extra + 16, out->get_element_ptr<int16_t>(), steps);
-    decode_ctc(reference, indra_extra + 16, expected, steps);
-    printf("REC | ESP-PPQ='%s' | ESP32-S3='%s' | texto igual=%s\n",
-           reference.text.c_str(), actual.text.c_str(), actual.text == reference.text ? "SIM" : "NAO");
-  }
+  if (rec && indra_extra_size > 16 + probe_bytes())
+    print_reading(out->get_element_ptr<int16_t>(), expected, steps);
 }
 }
 
 extern "C" void app_main()
 {
   const std::string mode(indra_extra);
+  if (indra_extra_size < 16 || probe_bytes() > indra_extra_size - 16 || probe_bytes() % sizeof(Probe))
+  {
+    printf("ERRO: regenere a referencia com prepare_model.py\n");
+    return;
+  }
   printf("\nIndra Tiny | ESP32-S3 | %s\n", mode.c_str());
   print_memory("Antes da carga");
+  indra::register_mask_ops();
+  indra::register_detector_resize();
   const int64_t start = esp_timer_get_time();
   static dl::Model model(indra_model, fbs::MODEL_LOCATION_IN_FLASH_RODATA, 0,
                          dl::MEMORY_MANAGER_GREEDY, nullptr, true);
   printf("Carga: %" PRId64 " us\n", esp_timer_get_time() - start);
   print_memory("Apos carga");
+  if (indra::resize_ops)
+    printf("DET | Resize INT16 2x=%d\n", indra::resize_ops);
+  if (indra::mask_ops)
+    printf("REC | Mul com mascara explicita=%d\n", indra::mask_ops);
+  indra::transposed_masks.clear();
   if (!model.is_built())
   {
     printf("ERRO: falha ao construir o modelo ESP-DL\n");
@@ -193,8 +241,9 @@ extern "C" void app_main()
   if (mode == "test" || mode == "trace")
   {
     benchmark(model, indra_test, indra_test_size);
-    if (mode == "trace" && valid_model(model, false) && indra_test_size == 917504)
-      trace_detector(model);
+    const bool is_rec = model.get_inputs().count("mask") != 0;
+    if (mode == "trace" && valid_model(model, is_rec) && indra_test_size == (is_rec ? 666560u : 917504u))
+      trace_model(model, is_rec);
     return;
   }
   if (mode != "resident" && mode != "offline" && mode != "http")
@@ -205,6 +254,8 @@ extern "C" void app_main()
                        dl::MEMORY_MANAGER_GREEDY, nullptr, true);
   printf("Carga REC: %" PRId64 " us\n", esp_timer_get_time() - rec_start);
   print_memory("Apos carga REC");
+  printf("REC | Mul com mascara explicita=%d\n", indra::mask_ops);
+  indra::transposed_masks.clear();
   if (!rec.is_built() || !valid_model(model, false) || !valid_model(rec, true))
   {
     printf("ERRO: carga ou contrato DET + REC W16A16\n");

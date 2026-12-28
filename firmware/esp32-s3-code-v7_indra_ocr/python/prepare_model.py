@@ -79,15 +79,15 @@ def main():
     parser.add_argument("model", choices=[*MODELS, "resident", "offline", "http"])
     group = parser.add_mutually_exclusive_group()
     group.add_argument("--test", action="store_true")
-    group.add_argument("--trace", action="store_true", help="Comparar camadas do detector")
+    group.add_argument("--trace", action="store_true", help="Comparar camadas do DET ou REC")
     args = parser.parse_args()
     name = args.model
-    if (args.test and not name.endswith("w16a16")) or (args.trace and name != "det-w16a16"):
-        parser.error("--test requer W16A16 isolado e --trace requer det-w16a16")
+    if (args.test or args.trace) and not name.endswith("w16a16"):
+        parser.error("--test e --trace requerem W16A16 isolado")
 
     DATA.mkdir(exist_ok=True)
     model = read_model(name if name in MODELS else "det-w16a16")
-    second = extra = b""
+    second = extra = probes = b""
     fixture = b""
     if name not in MODELS:
         second = read_model("rec-w16a16")
@@ -101,7 +101,7 @@ def main():
         from prepare_test import make_fixture
 
         kind = name.split("-")[0]
-        fixture, extra = make_fixture(BUILD.parent, kind, args.trace)
+        fixture, probes = make_fixture(BUILD.parent, kind, args.trace)
         if kind == "rec":
             extra = vocabulary()
         (DATA / f"{kind}.bin").write_bytes(hashlib.sha256(model).digest() + fixture)
@@ -110,7 +110,7 @@ def main():
     (DATA / "model.espdl").write_bytes(model)
     (DATA / "rec.espdl").write_bytes(second)
     (DATA / "test.bin").write_bytes(fixture)
-    (DATA / "extra.bin").write_bytes(struct.pack("<16s", name.encode()) + extra)
+    (DATA / "extra.bin").write_bytes(struct.pack("<12sI", name.encode(), len(probes)) + probes + extra)
     print(f"Modo {name} | modelos {len(model) + len(second)} B | entrada e referência {len(fixture)} B")
 
 

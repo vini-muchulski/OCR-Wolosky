@@ -1,9 +1,11 @@
 #include "pipeline.hpp"
+#include "rec_mask.hpp"
 
 #include <algorithm>
 #include <cinttypes>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <iterator>
 #include "esp_timer.h"
 
@@ -203,10 +205,16 @@ bool Pipeline::run(const uint8_t *gray)
     printf("ERRO: mais de 64 regioes\n");
     return false;
   }
+  if (gray == http_frame)
+  {
+    std::memcpy(input, gray, frame_bytes);
+    gray = reinterpret_cast<const uint8_t *>(input);
+  }
   rec_us = 0;
   for (int i = 0; i < count; ++i)
   {
     const int steps = prepare_line(rec, gray, lines[i]);
+    indra::valid_steps = steps;
     const int64_t before_rec = esp_timer_get_time();
     rec.run(dl::RUNTIME_MODE_MULTI_CORE);
     rec_us += esp_timer_get_time() - before_rec;

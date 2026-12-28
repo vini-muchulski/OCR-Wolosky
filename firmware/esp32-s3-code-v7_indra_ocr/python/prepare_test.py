@@ -20,29 +20,39 @@ def encode(tensor, config, exponent):
     return PPQLinearQuant_toInt(tensor, config)
 
 
-def trace_reference(experiment, runner, graph, inputs):
-    info = (experiment / "build/detector_512_esp32s3_w16a16.info").read_text(encoding="utf-8")
+def trace_reference(experiment, runner, graph, inputs, model):
+    stem = "detector_512" if model == "det" else "recognizer_640"
+    info = (experiment / "build" / f"{stem}_esp32s3_w16a16.info").read_text(encoding="utf-8")
     layers = re.findall(r"^%(\w+)\[INT16, ([0-9x]+)\], exponents: \[(-?\d+)\]", info, re.MULTILINE)
     records = bytearray()
-    names = "_dc _dd _de _15f _165 _166 _f7 _109 _16b _16c _16f _170".split()
+    names = ("_dc _dd _de _15f _165 _166 _f7 _109 _119 _12e _12f _144 _145 _15a "
+             "_15b _15d _16b _16c _16f _170").split()
+    if model == "rec":
+        names = ("_163 _16c _170 _181 _16b _19e _19f bn_scaled _1c5 _1c7 _1c8 gc0_x0 gc0_y0 _1ca _1cc _282 "
+                 "_29a _2ae _2e0 _2ee _30c _338 _346 _355 _359 _362").split()
     selected = {n: (s, int(e)) for n, s, e in layers if n in graph.variables and n in names}
     probes = [n for n in names if n in selected]
     if not probes:
-        raise ValueError("Não há tensores comuns entre o grafo PPQ e o .info do DET")
+        raise ValueError("Não há tensores comuns entre o grafo PPQ e o .info")
     outputs = runner.forward(inputs, output_names=probes)
     for name, tensor in zip(probes, outputs):
         shape, exponent = selected[name]
         shape = tuple(map(int, shape.split("x")))
         if tensor.ndim == 4 and tuple(tensor.shape) != shape:
             tensor = tensor.permute(0, 2, 3, 1)
+        if tensor.ndim == 3 and tuple(tensor.shape) != shape:
+            tensor = tensor.transpose(1, 2)
         if tuple(tensor.shape) != shape:
-            raise ValueError(f"{name}: ESP-PPQ {tensor.shape}, ESP-DL {shape}")
+            print(f"Sonda ignorada {name}: ESP-PPQ {tensor.shape}, ESP-DL {shape}")
+            continue
         values = tensor.flatten()
         indices = (torch.arange(512) * 7919 + 17) % values.numel()
         sample = (values[indices] / 2**exponent).round().clamp(-32768, 32767).short()
         records.extend(struct.pack("<16sii", name.encode(), exponent, values.numel()))
         records.extend(sample.numpy().astype("<i2", copy=False).tobytes())
-        print(f"DET | {name} {shape} exp={exponent}")
+        print(f"{model.upper()} | {name} {shape} exp={exponent}")
+    if not records:
+        raise ValueError("Nenhuma sonda com dimensões compatíveis")
     return records
 
 
@@ -93,4 +103,4 @@ def make_fixture(experiment, model, trace):
         print(f"email.jpeg L01 | ESP-PPQ={text!r} | passos válidos={lengths[0]}")
     payload.extend(expected.numpy().astype("<i2", copy=False).tobytes())
     print(f"email.jpeg | {model.upper()} W16A16 | referência {tuple(expected.shape)} | {len(payload)} B")
-    return payload, trace_reference(experiment, runner, graph, inputs) if trace else b""
+    return payload, trace_reference(experiment, runner, graph, inputs, model) if trace else b""
