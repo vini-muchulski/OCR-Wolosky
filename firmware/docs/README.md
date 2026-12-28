@@ -2,7 +2,8 @@
 
 | Versão | Modelos e gravação |
 |---|---|
-| [v6 — OCR por HTTP](../esp32-s3-code-v6_ppocrv6/README.md) | PP-OCRv6 Tiny Det W8A8 e Rec W16A16 residentes em ESP-DL. RGB888 512×512, resposta JSON e caixas orientadas. HTTP em validação, sem `uploadfs`. |
+| [v7 — Indra Tiny por HTTP](../esp32-s3-code-v7_indra_ocr/README.md) | [DET e REC W16A16](../../experimentos_esp_dl/indra_tiny/README.md) residentes em ESP-DL. GRAY8 512×512, 262.144 bytes por POST. Modelos incorporados, sem `uploadfs`. |
+| [v6 — OCR por HTTP](../esp32-s3-code-v6_ppocrv6/README.md) | PP-OCRv6 Tiny Det W8A8 e Rec W16A16 residentes em ESP-DL. RGB888 512×512, resposta JSON e caixas orientadas. HTTP testado em oito imagens, sem `uploadfs`. |
 | [v5 — guia, benchmarks e letterbox](../esp32-s3-code-v5_ppocrv6/README.md) | YuNet-N INT8 em TFLite Micro e PP-OCRv6 W16A16 em ESP-DL. Modelos incorporados à aplicação, sem `uploadfs`. |
 | [v4 DGX](../esp32-s3-code-v4_dgx/README.md) | YuNet-N e MobileNetV2 48×384 em INT8, com modelos e configuração no LittleFS. |
 | [Original](../esp32-s3-code/README.md) | YuNet-N e MobileNetV2 48×1352 em INT8, com modelos e configuração no LittleFS. |

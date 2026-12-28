@@ -511,6 +511,14 @@ Na placa, o reconhecedor usa BGR INT16 `[1,48,320,3]` com expoente −14 e saíd
 
 Para reproduzir no OCR-Wolosky, consulte o [experimento de exportação](../experimentos_esp_dl/PP-OCRv6_tiny_rec_onnx/README.md), o [script de avaliação](../experimentos_esp_dl/PP-OCRv6_tiny_rec_onnx/evaluate_recognition.py) e o [firmware v5](../firmware/esp32-s3-code-v5_ppocrv6/README.md). Esses arquivos são específicos do OCR. O classificador das seções 3 a 5 pode ser adaptado sem eles.
 
+### Indra Tiny W16A16 no ESP32-S3
+
+O [experimento Indra](../experimentos_esp_dl/indra_tiny/README.md) passou na validação FP32 e na simulação W16A16. A [v7](../firmware/esp32-s3-code-v7_indra_ocr/README.md) ainda precisou de ajustes no ESP-DL 3.3.18. Ao portar outro modelo, verifique estes pontos.
+
+- **Operadores.** Confira tipo, layout, eixos e grupos no `.info`. O REC exigiu decompor convoluções de 14 grupos. O DET exigiu implementar localmente três Resize INT16 por vizinho mais próximo.
+- **Paridade.** Compare tensores intermediários e a decisão final com entradas idênticas. Aplicar explicitamente a máscara do REC reduziu as divergências de argmax de 24 para zero em 62 passos, mesmo com diferenças de uma unidade INT16 nos logits.
+- **Memória.** Meça o maior bloco contínuo com a rede ativa. Na v7, havia 357.696 B livres de PSRAM, mas o maior bloco tinha 241.664 B para uma imagem de 262.144 B. A reutilização de tensores inativos depende de arenas separadas e execução serial.
+
 ## 9. Checklist de entrega
 
 - [ ] Limites de qualidade, latência, energia e memória definidos para a placa real.

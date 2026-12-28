@@ -1,6 +1,6 @@
 # ESP32-S3 v6 — OCR por HTTP com PP-OCRv6 Tiny Det W8A8 e Rec W16A16
 
-O ESP32-S3 N16R8 mantém os dois modelos residentes, com pesos na flash e ESP-DL 3.3.18 em `MULTI_CORE`. O cliente envia RGB888 em 512×512. A placa detecta regiões de texto, retifica os recortes e reconhece cada trecho em 48×320. A divisão adaptativa de linhas ainda aguarda validação na placa.
+O ESP32-S3 N16R8 mantém os dois modelos residentes, com pesos na flash e ESP-DL 3.3.18 em `MULTI_CORE`. O cliente envia RGB888 em 512×512. A placa detecta regiões de texto, retifica os recortes e reconhece cada trecho em 48×320. A placa processou [oito imagens por HTTP](python/results_adaptive_lines/results.txt) com divisão adaptativa de linhas, totalizando 38 regiões e 59 recortes.
 
 ## Gravação
 

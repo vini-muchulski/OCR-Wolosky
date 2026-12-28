@@ -9,6 +9,8 @@ O projeto implementa um pipeline de **OCR em dois estágios** (treinados separad
 1. **Detecção de texto (`YuNet-N`):** localiza regiões de palavras (classe única `text`, caixas alinhadas aos eixos, entrada `640 × 640`, 75.622 parâmetros).
 2. **Reconhecimento de palavras.** O modelo original usa MobileNetV2 RGB `48×1352`, a v4 usa MobileNetV2 RGB `48×384` e a v5 usa PP-OCRv6 BGR `48×320`. Os três usam CTC guloso.
 
+As versões v6 e v7 detectam linhas em 512×512. A v6 usa PP-OCRv6 em RGB e a v7 usa Indra Tiny em escala de cinza.
+
 ## Mapa do repositório e estado atual
 
 | Caminho | Stack | Papel | Status |
@@ -34,8 +36,16 @@ O projeto implementa um pipeline de **OCR em dois estágios** (treinados separad
 | `firmware/esp32-s3-code/` | ESP-IDF / C++ / TFLM | YuNet-N INT8 + MobileNetV2 CTC `48×1352`, TFLM `v1.4.4` e ESP-NN dual-core | Validado em hardware |
 | `firmware/esp32-s3-code-v4_dgx/` | TFLM / ESP-NN | YuNet-N INT8 + MobileNetV2 v4 INT8 com configuração no LittleFS | Validado em hardware |
 | `firmware/esp32-s3-code-v5_ppocrv6/` | TFLM / ESP-DL 3.3.18 | YuNet-N INT8 + PP-OCRv6 W16A16 em `MULTI_CORE`. Média de 815,0 ms por recorte com letterbox em oito imagens | Validado em hardware |
+| `firmware/esp32-s3-code-v6_ppocrv6/` | ESP-DL | PP-OCRv6 DET W8A8 e REC W16A16 com divisão adaptativa | HTTP validado em oito imagens |
+| `experimentos_esp_dl/indra_tiny/` | ONNX / ESP-PPQ | DET 512×512 e REC 96×640 W16A16 com máscara explícita | Exportado para a v7 |
+| `firmware/esp32-s3-code-v7_indra_ocr/` | ESP-DL 3.3.18 | Indra Tiny W16A16, CER 1,08% e WER 5,34% no conjunto local | HTTP validado em oito imagens |
 
 ## Contratos de arquitetura e pré-processamento
+
+### Firmware v7 (Indra Tiny)
+
+- Preserve `param_copy=true`, as três substituições de Resize INT16 e as 38 multiplicações com máscara do REC. Consulte o [diagnóstico](firmware/esp32-s3-code-v7_indra_ocr/README.md).
+- O POST recebe 262.144 bytes GRAY8. O servidor reutiliza a saída do REC e depois a entrada do DET para armazenar a imagem. Mantenha arenas separadas e requisições serializadas.
 
 ### Detector (`YuNet-N`)
 - **Módulos:** `YuNet_n_classify.py` (bloco base), `YuNet_n_detect.py` (`YuNetBackbone`, `TFPN`, `YuNetHead`, `YuNetNDetector`, datasets e augmentations), `YuNet_n_detect_utils.py` (`SimOTAAssigner`, `eiou_loss`, `YuNetYoloCriterion`, `postprocess_yunet_outputs`, `batched_nms`, `evaluate_detection_map`).

@@ -2,7 +2,7 @@
 
 O projeto implementa **OCR em dois estágios**. Um detector localiza palavras ou linhas e um reconhecedor com decodificação CTC transcreve cada recorte. Os experimentos incluem PyTorch, TensorFlow/Keras, TFLite e ESP-DL.
 
-A [v6](firmware/esp32-s3-code-v6_ppocrv6/README.md) recebe imagens 512×512 por HTTP e usa PP-OCRv6 Tiny Det e Rec. A integração HTTP aguarda validação na placa. A [v5](firmware/esp32-s3-code-v5_ppocrv6/README.md) é a referência HTTP validada em 640×640 com YuNet-N INT8 e PP-OCRv6 Tiny Rec W16A16. A [v4](firmware/esp32-s3-code-v4_dgx/README.md) usa MobileNetV2 INT8 como reconhecedor de referência.
+A [v7](firmware/esp32-s3-code-v7_indra_ocr/README.md) executa Indra Tiny W16A16 no ESP32-S3 e recebe imagens em escala de cinza por HTTP. A [v6](firmware/esp32-s3-code-v6_ppocrv6/README.md) usa PP-OCRv6 Tiny Det e Rec com entrada RGB 512×512. A [v5](firmware/esp32-s3-code-v5_ppocrv6/README.md) é a referência HTTP validada em 640×640 com YuNet-N INT8 e PP-OCRv6 Tiny Rec W16A16. A [v4](firmware/esp32-s3-code-v4_dgx/README.md) usa MobileNetV2 INT8 como reconhecedor de referência.
 
 ## Organização
 
@@ -46,14 +46,16 @@ OCR-Wolosky/
 │       └── ocr_config.json
 ├── experimentos_esp_dl/
 │   ├── PP-OCRv6_tiny_det_onnx/             # detector W8A8 e comparação com YuNet-N
-│   └── PP-OCRv6_tiny_rec_onnx/             # exportação, calibração e avaliação no TextOCR
+│   ├── PP-OCRv6_tiny_rec_onnx/             # exportação, calibração e avaliação no TextOCR
+│   └── indra_tiny/                         # Indra Tiny DET e REC W16A16
 ├── firmware/                               # ESP32-S3 (ESP-IDF / PlatformIO, TFLM, ESP-NN e ESP-DL)
 │   ├── components/                         # submódulos (tflite-lib, esp-nn, esp_littlefs) + patches + apply_patches.sh
 │   ├── docs/                               # quickstart, model card, HTTP API, provenance, porting guide
 │   ├── esp32-s3-code/                      # firmware OCR Full INT8 original
 │   ├── esp32-s3-code-v4_dgx/               # YuNet-N INT8 + MobileNetV2 v4 INT8
 │   ├── esp32-s3-code-v5_ppocrv6/           # YuNet-N INT8 + PP-OCRv6 W16A16 por HTTP
-│   └── esp32-s3-code-v6_ppocrv6/           # PP-OCRv6 Det W8A8 + Rec W16A16 por HTTP
+│   ├── esp32-s3-code-v6_ppocrv6/           # PP-OCRv6 Det W8A8 + Rec W16A16 por HTTP
+│   └── esp32-s3-code-v7_indra_ocr/         # Indra Tiny por HTTP em GRAY8
 └── tensorflow_ocr/                         # TensorFlow/Keras + exportação TFLite
     ├── local/
     │   ├── TF_Yunet_OCR_v1/                        # teste local interrompido
@@ -185,11 +187,17 @@ O pós-processamento (decodificação das âncoras/grid e NMS) fica fora do graf
 
 ## Firmware ESP32-S3 (`firmware/`)
 
+### v7 — Indra Tiny em ESP-DL
+
+O [detector e o reconhecedor W16A16](experimentos_esp_dl/indra_tiny/README.md) permanecem carregados nos 8 MiB de PSRAM. O cliente envia uma imagem GRAY8 512×512 e a placa detecta e transcreve as linhas.
+
+No [teste HTTP da v7](firmware/esp32-s3-code-v7_indra_ocr/README.md#resultados-na-placa), seis das oito imagens tiveram transcrição exata após normalização. O CER global foi **1,08%** e o WER **5,34%**. A média de **7,190 s por imagem** exclui a transferência HTTP. O conjunto local é pequeno e difere da avaliação de palavras no TextOCR.
+
 ### v6 — PP-OCRv6 Tiny Det e Rec em ESP-DL
 
 Na [v6](firmware/esp32-s3-code-v6_ppocrv6/README.md), o [detector W8A8](experimentos_esp_dl/PP-OCRv6_tiny_det_onnx/README.md) opera em 512×512. O ESP32-S3 extrai regiões orientadas e envia cada uma ao reconhecedor W16A16. Os dois modelos permanecem carregados nos 8 MiB de PSRAM, com pesos na flash.
 
-No teste offline de `email.jpeg`, a v6 processou quatro linhas em **7,495 s**. A v5 com NMS 0,35 e sem margens processou 16 palavras em **15,902 s**, excluindo a recepção HTTP. A v6 foi 2,12× mais rápida nessa imagem, mas acrescentou um `l` ao final de `Abração`. A avaliação das oito imagens no PC cobre a detecção. O OCR completo da v6 na placa foi validado apenas com essa imagem.
+No teste offline de `email.jpeg`, a v6 processou quatro linhas em **7,495 s**. A v5 com NMS 0,35 e sem margens processou 16 palavras em **15,902 s**, excluindo a recepção HTTP. A v6 foi 2,12× mais rápida nessa imagem, mas acrescentou um `l` ao final de `Abração`. Depois, a v6 processou as oito imagens por HTTP com divisão adaptativa de linhas.
 
 ### v5 — YuNet-N INT8 e PP-OCRv6 W16A16
 
